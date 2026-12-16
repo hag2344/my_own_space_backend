@@ -3,9 +3,7 @@ package com.nhs.myownspace.global.storage.service;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import com.nhs.myownspace.global.storage.model.UploadedFile;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
-import com.nhs.myownspace.global.util.AuthUtil;
 import com.nhs.myownspace.user.entity.User;
-import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,29 +24,14 @@ public class UploadManagerService {
 
     public record UploadResult(String path, String url) {}
 
-    private ProviderContext getUser() {
-        var user = AuthUtil.getLoginUserOrNull();
-        if (user == null) {
-            throw new RuntimeException("로그인이 필요합니다.");
-        }
-        return new ProviderContext(user.userId());
-    }
-
-    @Data
-    public static class ProviderContext {
-        private final Long userId;
-    }
-
     // 임시 업로드
     @Transactional
-    public UploadResult uploadTemp(MultipartFile file, UploadFolder folder) throws Exception {
-        var user = getUser();
-
+    public UploadResult uploadTemp(Long userId, MultipartFile file, UploadFolder folder) throws Exception {
         String path = storageService.uploadPrivate(folder, file);
         String url = storageService.createSignedUrl(path);
 
         User userRef = User.builder()
-                .id(user.getUserId())
+                .id(userId)
                 .build();
 
         UploadedFile meta = UploadedFile.builder()
@@ -62,22 +45,21 @@ public class UploadManagerService {
     }
 
     // 글 저장 시 사용 확정 (String path 일 경우 오버로딩)
-    public void markUsed(String refType, Long refId, String path) {
+    public void markUsed(Long userId, String refType, Long refId, String path) {
         if (path == null || path.isBlank()) return;
 
-        markUsed(refType, refId, List.of(path));
+        markUsed(userId, refType, refId, List.of(path));
     }
 
     // 글 저장 시 사용 확정
     @Transactional
-    public void markUsed(String refType, Long refId, Collection<String> paths) {
+    public void markUsed(Long userId, String refType, Long refId, Collection<String> paths) {
         if (paths == null || paths.isEmpty()) return;
 
-        var user = getUser();
 
         List<UploadedFile> files =
                 uploadedFileRepository.findByUser_IdAndPathIn(
-                        user.getUserId(),
+                        userId,
                         paths
                 );
 
@@ -95,6 +77,7 @@ public class UploadManagerService {
     // 수정 시 빠진 이미지 삭제
     @Transactional
     public void deleteRemovedOnUpdate(
+            Long userId,
             String refType,
             Long refId,
             Collection<String> oldPaths,
@@ -106,11 +89,10 @@ public class UploadManagerService {
         if (newPaths != null) removed.removeAll(newPaths);
         if (removed.isEmpty()) return;
 
-        var user = getUser();
 
         List<UploadedFile> files =
                 uploadedFileRepository.findByUser_IdAndPathIn(
-                        user.getUserId(),
+                        userId,
                         removed
                 );
 
@@ -137,14 +119,13 @@ public class UploadManagerService {
 
     // 글 삭제 시 이미지 전체 삭제
     @Transactional
-    public void deleteByRef(String refType, Long refId) {
-        var user = getUser();
+    public void deleteByRef(Long userId, String refType, Long refId) {
 
         List<UploadedFile> files =
                 uploadedFileRepository.findByRefTypeAndRefIdAndUser_Id(
                         refType,
                         refId,
-                        user.getUserId()
+                        userId
                 );
 
         files.forEach(this::deletePhysicalAndMeta);

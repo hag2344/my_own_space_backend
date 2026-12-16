@@ -1,14 +1,22 @@
 package com.nhs.myownspace.global.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nhs.myownspace.auth.filter.JwtAuthenticationFilter;
+import com.nhs.myownspace.global.dto.ApiResponse;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.security.config.http.SessionCreationPolicy;
-import lombok.extern.slf4j.Slf4j;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Configuration
@@ -16,43 +24,54 @@ import lombok.extern.slf4j.Slf4j;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final ObjectMapper objectMapper;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, ObjectMapper objectMapper) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.objectMapper = objectMapper;
     }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        log.info("=== Spring Security 초기화 시작 ===");
-
         http
-                // CSRF 비활성화 (React에서 직접 요청 처리)
+                // CSRF 비활성화 (쿠키 SameSite 정책은 auth-hardening 작업에서 강화 예정)
                 .csrf(csrf -> csrf.disable())
                 // WebConfig의 CORS 설정을 Security에서도 활성화
                 .cors(cors -> {})
-                // 인증/인가 설정
                 .authorizeHttpRequests(auth -> auth
                         // 인증 없이 접근 가능한 경로
-                        // 로그인, 카카오 인증 등 허용
                         .requestMatchers(
                                 "/api/auth/**",
                                 "/api/oauth/**",
-                                "/api/cron/**"
+                                "/api/cron/**",
+                                "/error"
                         ).permitAll()
                         // 나머지는 인증 필요
                         .anyRequest().authenticated()
                 )
-                // JWT 필터 등록
+                // 인증/인가 실패도 공통 응답 형식(JSON)으로
+                .exceptionHandling(ex -> ex
+                        // 로그인 안 함 / 토큰 만료 → 401 (프론트는 이때 토큰 재발급을 시도)
+                        .authenticationEntryPoint((req, res, e) ->
+                                writeError(res, HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."))
+                        // 로그인은 했지만 권한 없음 → 403
+                        .accessDeniedHandler((req, res, e) ->
+                                writeError(res, HttpStatus.FORBIDDEN, "접근 권한이 없습니다."))
+                )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 // 기본 로그인/세션 기능 비활성화
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                // 로그아웃 (React에서 쿠키 삭제로 처리)
                 .logout(logout -> logout.disable());
 
-        log.info("=== Spring Security 초기화 완료 ===");
-
         return http.build();
+    }
+
+    private void writeError(HttpServletResponse res, HttpStatus status, String message) throws IOException {
+        res.setStatus(status.value());
+        res.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        res.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        objectMapper.writeValue(res.getWriter(), ApiResponse.error(message));
     }
 }

@@ -1,14 +1,12 @@
 package com.nhs.myownspace.user.service;
 
-import com.nhs.myownspace.auth.dto.LoginUser;
-import com.nhs.myownspace.global.util.AuthUtil;
+import com.nhs.myownspace.global.exception.UnauthorizedException;
 import com.nhs.myownspace.user.dto.UserMapper;
-import com.nhs.myownspace.user.entity.User;
+import com.nhs.myownspace.user.dto.UserResponseDto;
 import com.nhs.myownspace.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import com.nhs.myownspace.user.dto.UserResponseDto;
 import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
@@ -16,29 +14,19 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class UserService {
+
     private final UserRepository userRepository;
 
     /**
-     * 로그인된 사용자 정보를 기반으로 DB 조회
+     * 로그인된 사용자 정보 조회.
+     * 토큰은 유효하지만 사용자가 DB에 없으면(탈퇴 등) 다시 로그인하도록 401.
      */
-    public UserResponseDto getMyInfo() {
-        // SecurityContext에서 로그인 정보 가져오기
-        LoginUser userInfo = AuthUtil.getLoginUserOrNull();
-        if (userInfo == null) {
-            log.warn("인증되지 않은 사용자 요청");
-            return null;
-        }
-
-        User user = userRepository.findById(userInfo.userId())
-                .orElse(null);
-
-        if (user == null) {
-            log.warn("DB에서 사용자 정보 없음 - userId: {}", userInfo.userId());
-            return null;
-        }
-
-        log.info("사용자 정보 조회 성공 - userId: {}", userInfo.userId());
-
-        return UserMapper.responseDto(user);
+    public UserResponseDto getMyInfo(Long userId) {
+        return userRepository.findById(userId)
+                .map(UserMapper::responseDto)
+                .orElseThrow(() -> {
+                    log.warn("DB에서 사용자 정보 없음 - userId: {}", userId);
+                    return new UnauthorizedException("사용자 정보를 찾을 수 없습니다. 다시 로그인해 주세요.");
+                });
     }
 }
