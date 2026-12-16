@@ -1,17 +1,17 @@
 package com.nhs.myownspace.mymemory.controller;
 
+import com.nhs.myownspace.auth.dto.LoginUser;
 import com.nhs.myownspace.global.dto.ApiResponse;
 import com.nhs.myownspace.global.dto.PagingResponse;
 import com.nhs.myownspace.mymemory.dto.MyMemoryRequestDto;
 import com.nhs.myownspace.mymemory.dto.MyMemoryResponseDto;
 import com.nhs.myownspace.mymemory.service.MyMemoryService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Page;
-import org.springframework.http.*;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-@Slf4j
 @RestController
 @RequestMapping("/api/mymemory")
 @RequiredArgsConstructor
@@ -19,85 +19,53 @@ public class MyMemoryController {
 
     private final MyMemoryService myMemoryService;
 
-    /**
-     * 내 추억 조회 (내 추억)
-     */
+    /** 내 추억 목록 */
     @GetMapping
     public ResponseEntity<ApiResponse<PagingResponse<MyMemoryResponseDto>>> list(
+            @AuthenticationPrincipal LoginUser user,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(value = "q", required = false) String q
     ) {
-        Page<MyMemoryResponseDto> res = myMemoryService.getMyMemories(page, size, q);
-
-        if (res == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(ApiResponse.error("로그인이 필요합니다."));
-        }
-
+        var res = myMemoryService.getMyMemories(user.userId(), page, size, q);
         return ResponseEntity.ok(ApiResponse.ok(PagingResponse.of(res)));
     }
 
-    /**
-     * id로 내 추억 조회 (내 추억)
-     */
+    /** 내 추억 단건 조회 */
     @GetMapping("/{id}")
-    public ResponseEntity<ApiResponse<MyMemoryResponseDto>> detail(@PathVariable Long id) {
-        MyMemoryResponseDto dto = myMemoryService.getMyMemory(id);
-
-        if (dto == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(ApiResponse.error("조회 실패: 로그인 필요/권한 없음/데이터 없음"));
-        }
-
-        return ResponseEntity.ok(ApiResponse.ok(dto));
+    public ResponseEntity<ApiResponse<MyMemoryResponseDto>> detail(
+            @AuthenticationPrincipal LoginUser user,
+            @PathVariable Long id
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(myMemoryService.getMyMemory(user.userId(), id)));
     }
 
-    /**
-     * 내 추억 생성
-     */
+    /** 내 추억 생성 */
     @PostMapping
-    public ResponseEntity<ApiResponse<MyMemoryResponseDto>> create(@RequestBody MyMemoryRequestDto req) {
-        MyMemoryResponseDto created = myMemoryService.create(req);
-
-        if (created == null) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(ApiResponse.error("생성 실패: 로그인 정보 없음 또는 잘못된 요청"));
-        }
-
-        return ResponseEntity.ok(ApiResponse.ok(created));
+    public ResponseEntity<ApiResponse<MyMemoryResponseDto>> create(
+            @AuthenticationPrincipal LoginUser user,
+            @Valid @RequestBody MyMemoryRequestDto req
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(myMemoryService.create(user.userId(), req)));
     }
 
-    /**
-     * 내 추억 수정
-     */
+    /** 내 추억 수정 */
     @PutMapping("/{id}")
     public ResponseEntity<ApiResponse<MyMemoryResponseDto>> update(
+            @AuthenticationPrincipal LoginUser user,
             @PathVariable Long id,
-            @RequestBody MyMemoryRequestDto req
+            @Valid @RequestBody MyMemoryRequestDto req
     ) {
-        MyMemoryResponseDto updated = myMemoryService.update(id, req);
-
-        if (updated == null) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(ApiResponse.error("수정 실패: 권한 없음 또는 해당 글이 없습니다."));
-        }
-
-        return ResponseEntity.ok(ApiResponse.ok(updated));
+        return ResponseEntity.ok(ApiResponse.ok(myMemoryService.update(user.userId(), id, req)));
     }
 
-    /**
-     * 내 추억 삭제
-     */
+    /** 내 추억 삭제 */
     @DeleteMapping("/{id}")
-    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long id) {
-        boolean ok = myMemoryService.delete(id);
-
-        if (!ok) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(ApiResponse.error("삭제 실패: 권한 없음 또는 이미 삭제된 글입니다."));
-        }
-
+    public ResponseEntity<ApiResponse<Void>> delete(
+            @AuthenticationPrincipal LoginUser user,
+            @PathVariable Long id
+    ) {
+        myMemoryService.delete(user.userId(), id);
         return ResponseEntity.ok(ApiResponse.ok(null));
     }
 }

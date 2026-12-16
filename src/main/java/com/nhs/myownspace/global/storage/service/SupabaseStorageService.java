@@ -1,5 +1,6 @@
 package com.nhs.myownspace.global.storage.service;
 
+import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import io.netty.channel.ChannelOption;
 import jakarta.annotation.PostConstruct;
@@ -74,11 +75,12 @@ public class SupabaseStorageService implements StorageService {
             return path; // DB 에는 이 path만 저장 (예: "mymemory/uuid.png")
         }
         catch (Exception e){
-            // Timeout 계열이면 메시지 구분해서 래핑
-            if (e.getCause() instanceof java.util.concurrent.TimeoutException) {
-                throw new RuntimeException("업로드 서버 응답이 지연되었습니다. 잠시 후 다시 시도해 주세요.", e);
+            // Timeout 계열이면 504, 그 외 저장소 오류는 502
+            if (e instanceof java.util.concurrent.TimeoutException
+                    || e.getCause() instanceof java.util.concurrent.TimeoutException) {
+                throw ExternalServiceException.timeout("업로드 서버 응답이 지연되었습니다. 잠시 후 다시 시도해 주세요.", e);
             }
-            throw e;
+            throw ExternalServiceException.failed("이미지 저장소 업로드에 실패했습니다.", e);
         }
     }
 
@@ -135,7 +137,7 @@ public class SupabaseStorageService implements StorageService {
 
         } catch (Exception e) {
             log.error("[Storage] sign error path={}", path, e);
-            throw new RuntimeException("signed url 발급 실패", e);
+            throw ExternalServiceException.failed("이미지 주소 발급에 실패했습니다.", e);
         }
     }
 

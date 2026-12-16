@@ -64,10 +64,9 @@ class SecurityAccessTest {
         }
 
         @Test
-        void 보호된_API는_쿠키가_없으면_현재는_403을_준다() throws Exception {
-            // 개선 목표는 401 (아래 Target 참고)
+        void 보호된_API는_쿠키가_없으면_401() throws Exception {
             mvc.perform(get("/api/diary"))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized());
         }
 
         @Test
@@ -100,13 +99,6 @@ class SecurityAccessTest {
     @Nested
     @DisplayName("개선 목표")
     class Target {
-
-        @Test
-        @Disabled("quick-wins: AuthenticationEntryPoint 추가 후 활성화")
-        void 보호된_API는_쿠키가_없으면_401() throws Exception {
-            mvc.perform(get("/api/diary"))
-                    .andExpect(status().isUnauthorized());
-        }
 
         @Test
         @Disabled("auth-hardening: 토큰 종류 구분 후 활성화")
