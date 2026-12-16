@@ -25,6 +25,10 @@ repositories {
 	mavenCentral()
 }
 
+// Spring Boot 3.5.7 기본값(1.21.3)은 Docker Engine 29+ 가 거부하는 옛 Docker API 버전으로 접속해서
+// Testcontainers가 "Docker 없음"으로 판단 → 통합 테스트가 skip 됨. 호환 버전으로 올린다.
+ext['testcontainers.version'] = '1.21.4'
+
 dependencies {
     // 웹 서버(Tomcat) + MVC
 	implementation 'org.springframework.boot:spring-boot-starter-web'
