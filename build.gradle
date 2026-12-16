@@ -2,6 +2,7 @@ plugins {
 	id 'java'
 	id 'org.springframework.boot' version '3.5.7'
 	id 'io.spring.dependency-management' version '1.1.7'
+	id 'jacoco'
 }
 
 group = 'com.nhs'
@@ -57,8 +58,45 @@ dependencies {
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // ===== 테스트 환경 =====
+    // Spring Security 테스트 지원 (MockMvc + 인증)
+    testImplementation 'org.springframework.security:spring-security-test'
+    // 기본 테스트용 메모리 DB (PostgreSQL 호환 모드)
+    testRuntimeOnly 'com.h2database:h2'
+    // 실제 PostgreSQL 통합 테스트 (Docker 필요, 없으면 자동 skip)
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:postgresql'
+    testCompileOnly 'org.projectlombok:lombok'
+    testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
+// 빠른 테스트: H2 기반 단위/슬라이스/통합 테스트 (@Tag("integration") 제외)
 tasks.named('test') {
-	useJUnitPlatform()
+	useJUnitPlatform {
+        excludeTags 'integration'
+    }
+    finalizedBy 'jacocoTestReport'
+}
+
+// 실제 PostgreSQL(Testcontainers) 통합 테스트: ./gradlew integrationTest
+tasks.register('integrationTest', Test) {
+    description = 'Runs integration tests against a real PostgreSQL (Testcontainers).'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'integration'
+    }
+    shouldRunAfter 'test'
+}
+
+// 커버리지 리포트: build/reports/jacoco/test/html/index.html
+jacocoTestReport {
+    dependsOn 'test'
+    reports {
+        xml.required = true
+        html.required = true
+    }
 }
