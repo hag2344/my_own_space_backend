@@ -56,8 +56,8 @@ class FlywayBaselineExistingDbIT extends IntegrationTestSupport {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getState()).isEqualTo(MigrationState.BASELINE);
-        assertThat(Arrays.stream(applied).map(m -> m.getVersion().getVersion())).contains("2");
-        assertThat(result.migrationsExecuted).isEqualTo(1); // V2 만 실행됨
+        assertThat(Arrays.stream(applied).map(m -> m.getVersion().getVersion())).contains("2", "3");
+        assertThat(result.migrationsExecuted).isEqualTo(applied.length - 1); // V1(baseline) 제외 전부 실행
 
         Integer users = jdbc.queryForObject("select count(*) from " + SCHEMA + ".user_info", Integer.class);
         assertThat(users).isEqualTo(1);

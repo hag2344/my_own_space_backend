@@ -3,7 +3,6 @@ package com.nhs.myownspace.auth.service;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -31,7 +30,7 @@ class JwtServiceTest {
         void access_토큰을_발급하면_검증되고_userId를_꺼낼_수_있다() {
             String token = jwtService.createAccessToken("42");
 
-            assertThat(jwtService.validateJwt(token)).isTrue();
+            assertThat(jwtService.validateAccessToken(token)).isTrue();
             assertThat(jwtService.extractUserId(token)).isEqualTo("42");
         }
 
@@ -39,7 +38,7 @@ class JwtServiceTest {
         void 다른_키로_서명된_토큰은_거부한다() {
             String forged = new JwtService(OTHER_SECRET).createAccessToken("42");
 
-            assertThat(jwtService.validateJwt(forged)).isFalse();
+            assertThat(jwtService.validateAccessToken(forged)).isFalse();
             assertThat(jwtService.extractUserId(forged)).isNull();
         }
 
@@ -52,7 +51,7 @@ class JwtServiceTest {
                     .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
                     .compact();
 
-            assertThat(jwtService.validateJwt(expired)).isFalse();
+            assertThat(jwtService.validateAccessToken(expired)).isFalse();
         }
 
         @Test
@@ -60,26 +59,52 @@ class JwtServiceTest {
             String token = jwtService.createAccessToken("42");
             String tampered = token.substring(0, token.length() - 2) + "xx";
 
-            assertThat(jwtService.validateJwt(tampered)).isFalse();
-            assertThat(jwtService.validateJwt("")).isFalse();
-            assertThat(jwtService.validateJwt(null)).isFalse();
+            assertThat(jwtService.validateAccessToken(tampered)).isFalse();
+            assertThat(jwtService.validateAccessToken("")).isFalse();
+            assertThat(jwtService.validateAccessToken(null)).isFalse();
         }
     }
 
-    /**
-     * TDD 대기 테스트: 인증 강화 작업(feature/auth-hardening)에서 @Disabled를 지우고 RED → GREEN.
-     */
     @Nested
-    @DisplayName("개선 목표 (auth-hardening)")
-    class Target {
+    @DisplayName("토큰 종류 구분 (typ)")
+    class TokenType {
 
         @Test
-        @Disabled("auth-hardening: 토큰 종류(typ) 클레임 도입 후 활성화")
         void refresh_토큰은_access_토큰으로_검증되면_안_된다() {
-            String refresh = jwtService.createRefreshToken("42");
+            String refresh = jwtService.createRefreshToken("42").token();
 
-            // 목표: access 검증 API는 typ=access 인 토큰만 통과시킨다
-            assertThat(jwtService.validateJwt(refresh)).isFalse();
+            assertThat(jwtService.validateAccessToken(refresh)).isFalse();
+            assertThat(jwtService.extractUserId(refresh)).isNull();
+        }
+
+        @Test
+        void access_토큰은_refresh_토큰으로_쓸_수_없다() {
+            String access = jwtService.createAccessToken("42");
+
+            assertThat(jwtService.parseRefreshToken(access)).isEmpty();
+        }
+
+        @Test
+        void refresh_토큰에서_userId와_고유_jti를_꺼낸다() {
+            var a = jwtService.createRefreshToken("42");
+            var b = jwtService.createRefreshToken("42");
+
+            var claims = jwtService.parseRefreshToken(a.token()).orElseThrow();
+            assertThat(claims.userId()).isEqualTo("42");
+            assertThat(claims.jti()).isEqualTo(a.jti());
+            assertThat(a.jti()).isNotEqualTo(b.jti());
+        }
+
+        @Test
+        void typ_클레임이_없는_예전_토큰은_거부한다() {
+            String legacy = Jwts.builder()
+                    .setSubject("42")
+                    .setExpiration(new Date(System.currentTimeMillis() + 3_600_000))
+                    .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                    .compact();
+
+            assertThat(jwtService.validateAccessToken(legacy)).isFalse();
+            assertThat(jwtService.parseRefreshToken(legacy)).isEmpty();
         }
     }
 }
