@@ -13,7 +13,8 @@ import java.time.LocalDateTime;
 @NoArgsConstructor @AllArgsConstructor @Builder
 @Table(name = "schedule",
         indexes = {
-                @Index(name = "idx_schedule_user_id", columnList = "user_id")
+                @Index(name = "idx_schedule_user_id", columnList = "user_id"),
+                @Index(name = "idx_schedule_user_start", columnList = "user_id, start_date")
         })
 public class Schedule {
 

@@ -16,7 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
+import com.nhs.myownspace.auth.dto.LoginUser;
 
 @Slf4j
 @Component
@@ -39,15 +39,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter{
             String jwt = extractJwtFromCookies(request);
 
             // JWT 유효성 검증 및 사용자 식별
-            if(jwt!=null && jwtService.validateJwt(jwt)){
+            if(jwt!=null && jwtService.validateAccessToken(jwt)){
                 String userId = jwtService.extractUserId(jwt);
 
                 if (userId != null){
 
-                    // principal을 Map 형태로 구성
-                    var principal = Map.of(
-                            "userId", Long.valueOf(userId)
-                    );
+                    // principal: 컨트롤러에서 @AuthenticationPrincipal LoginUser 로 받는다
+                    var principal = new LoginUser(Long.valueOf(userId));
 
                     // 권한은 빈 리스트라도 넣는 게 안전
                     var auth = new UsernamePasswordAuthenticationToken(

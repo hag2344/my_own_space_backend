@@ -21,6 +21,7 @@ public class AuthService {
 
     private final KakaoService kakaoService;
     private final JwtService jwtService;
+    private final RefreshTokenService refreshTokenService;
     private final UserRepository userRepository;
     private final UserOauthRepository userOauthRepository;
 
@@ -79,38 +80,31 @@ public class AuthService {
             log.info("기존 사용자 정보 업데이트 완료");
         }
 
-        // 3. JWT 생성
-        String accessToken = jwtService.createAccessToken(String.valueOf(user.getId()));
-        String refreshToken = jwtService.createRefreshToken(String.valueOf(user.getId()));
+        // 3. JWT 생성 (refresh 토큰은 DB에 기록)
+        RefreshTokenService.TokenPair tokens = refreshTokenService.issue(user.getId());
 
-        return AuthResult.success(accessToken, refreshToken);
+        return AuthResult.success(tokens.accessToken(), tokens.refreshToken());
     }
 
     /**
-     * JWT 인증 여부 확인
+     * access 토큰 유효 여부 확인
      */
     public boolean isValidToken(String token) {
-        return token != null && jwtService.validateJwt(token);
+        return jwtService.validateAccessToken(token);
     }
 
     /**
-     * Refresh Token을 통해 Access Token 재발급
+     * refresh 토큰 교체: 새 access + refresh 발급 (실패 시 UnauthorizedException)
      */
-    public AuthResult refreshToken(String refreshToken) {
-        if (refreshToken == null || !jwtService.validateJwt(refreshToken)) {
-            return AuthResult.fail("refresh token expired");
-        }
+    public RefreshTokenService.TokenPair refreshToken(String refreshToken) {
+        return refreshTokenService.rotate(refreshToken);
+    }
 
-        String userId = jwtService.extractUserId(refreshToken);
-
-        if (userId == null) {
-            return AuthResult.fail("invalid refresh token");
-        }
-
-        // 새 Access Token 생성
-        String newAccess = jwtService.createAccessToken(userId);
-
-        return new AuthResult(true, "refreshed", newAccess, null);
+    /**
+     * 로그아웃: refresh 토큰 폐기
+     */
+    public void logout(String refreshToken) {
+        refreshTokenService.revoke(refreshToken);
     }
 
 }

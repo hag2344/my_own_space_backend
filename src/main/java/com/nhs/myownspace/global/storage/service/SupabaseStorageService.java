@@ -1,6 +1,8 @@
 package com.nhs.myownspace.global.storage.service;
 
+import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
+import com.nhs.myownspace.global.storage.util.ImageType;
 import io.netty.channel.ChannelOption;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -53,9 +55,9 @@ public class SupabaseStorageService implements StorageService {
     }
 
     @Override
-    public String uploadPrivate(UploadFolder folder, MultipartFile file) throws Exception {
-        String ext = safeExt(file.getOriginalFilename());
-        String path = folder.name().toLowerCase() + "/" + UUID.randomUUID() + ext;
+    public String uploadPrivate(UploadFolder folder, MultipartFile file, ImageType type) {
+        // 확장자는 사용자가 보낸 파일 이름이 아니라 검사로 판별한 실제 형식 기준
+        String path = folder.name().toLowerCase() + "/" + UUID.randomUUID() + type.extension();
 
         String objectPath = String.format("/storage/v1/object/%s/%s", bucket, path);
         log.info("[Storage] upload start bucket={}, path={}, size={}", bucket, path, file.getSize());
@@ -64,8 +66,10 @@ public class SupabaseStorageService implements StorageService {
                     .uri(objectPath)
                     .header("Authorization", "Bearer " + serviceRoleKey)
                     .header("apikey", serviceRoleKey)
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .bodyValue(file.getBytes())
+                    .contentType(MediaType.parseMediaType(type.contentType()))
+                    .contentLength(file.getSize())
+                    // 파일 전체를 메모리에 올리지 않고 스트림으로 전송
+                    .bodyValue(file.getResource())
                     .retrieve()
                     .toBodilessEntity()
                     .block(Duration.ofSeconds(30)); // 전체 HTTP 요청 타임아웃도 명시
@@ -74,11 +78,12 @@ public class SupabaseStorageService implements StorageService {
             return path; // DB 에는 이 path만 저장 (예: "mymemory/uuid.png")
         }
         catch (Exception e){
-            // Timeout 계열이면 메시지 구분해서 래핑
-            if (e.getCause() instanceof java.util.concurrent.TimeoutException) {
-                throw new RuntimeException("업로드 서버 응답이 지연되었습니다. 잠시 후 다시 시도해 주세요.", e);
+            // Timeout 계열이면 504, 그 외 저장소 오류는 502
+            if (e instanceof java.util.concurrent.TimeoutException
+                    || e.getCause() instanceof java.util.concurrent.TimeoutException) {
+                throw ExternalServiceException.timeout("업로드 서버 응답이 지연되었습니다. 잠시 후 다시 시도해 주세요.", e);
             }
-            throw e;
+            throw ExternalServiceException.failed("이미지 저장소 업로드에 실패했습니다.", e);
         }
     }
 
@@ -135,7 +140,7 @@ public class SupabaseStorageService implements StorageService {
 
         } catch (Exception e) {
             log.error("[Storage] sign error path={}", path, e);
-            throw new RuntimeException("signed url 발급 실패", e);
+            throw ExternalServiceException.failed("이미지 주소 발급에 실패했습니다.", e);
         }
     }
 
@@ -153,13 +158,6 @@ public class SupabaseStorageService implements StorageService {
                 .block(Duration.ofSeconds(30));
 
         log.info("[Storage] delete success path={}", path);
-    }
-
-    private String safeExt(String filename) {
-        if (filename == null) return "";
-        int idx = filename.lastIndexOf('.');
-        if (idx < 0) return "";
-        return filename.substring(idx).toLowerCase();
     }
 
     public String safeSignedUrl(String path) {

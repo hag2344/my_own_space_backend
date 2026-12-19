@@ -2,130 +2,107 @@ package com.nhs.myownspace.auth.service;
 
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.security.Keys;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Date;
+import java.util.Optional;
+import java.util.UUID;
 
-import lombok.extern.slf4j.Slf4j;
-
+/**
+ * JWT 발급·검증.
+ * - 모든 토큰에 typ 클레임(access / refresh)을 넣어, 한 종류의 토큰을 다른 용도로 쓰지 못하게 한다.
+ * - refresh 토큰에는 jti(고유 ID)를 넣어 DB에서 교체·폐기 여부를 추적한다.
+ */
 @Slf4j
 @Service
 public class JwtService {
 
+    public static final Duration ACCESS_TTL = Duration.ofHours(1);
+    public static final Duration REFRESH_TTL = Duration.ofDays(14);
+
+    private static final String TYPE_CLAIM = "typ";
+    private static final String ACCESS = "access";
+    private static final String REFRESH = "refresh";
+
     private final Key key;
 
-    public JwtService(@Value("${jwt.secret}") String secret_key){
-        this.key = Keys.hmacShaKeyFor(secret_key.getBytes());
+    public JwtService(@Value("${jwt.secret}") String secretKey) {
+        this.key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
     }
 
-    /**
-     * Access Token (1시간 유효)
-     * @param userId  사용자 ID
-     */
-    public String createAccessToken(String userId){
-        try{
-            Claims claims = Jwts.claims();
-            claims.setSubject(userId);
+    /** refresh 토큰에서 꺼낸 정보 */
+    public record RefreshClaims(String userId, String jti, Instant expiresAt) {}
 
-            String token = Jwts.builder()
-                    .setClaims(claims)
-                    .setIssuedAt(new Date())
-                    .setExpiration(new Date(System.currentTimeMillis()+ 3600000)) // 1시간
-                    .signWith(key, SignatureAlgorithm.HS256)
-                    .compact();
+    /** refresh 토큰 발급 결과 (DB 저장용 jti 포함) */
+    public record IssuedRefreshToken(String token, String jti, Instant expiresAt) {}
 
-            log.debug("Access Token 생성 완료 (userId: {})",userId);
-            return token;
-        }catch (Exception e){
-            log.error("Access Token 생성 실패: {}", e.getMessage(), e);
-            throw new RuntimeException("Access Token 생성 중 오류 발생", e);
-        }
+    public String createAccessToken(String userId) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .setSubject(userId)
+                .claim(TYPE_CLAIM, ACCESS)
+                .setIssuedAt(Date.from(now))
+                .setExpiration(Date.from(now.plus(ACCESS_TTL)))
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
     }
 
-    /**
-     * Refresh Token (2주 유효)
-     * @param userId  사용자 ID
-     */
-    public String createRefreshToken(String userId){
+    public IssuedRefreshToken createRefreshToken(String userId) {
+        Instant now = Instant.now();
+        Instant expiresAt = now.plus(REFRESH_TTL);
+        String jti = UUID.randomUUID().toString();
+        String token = Jwts.builder()
+                .setSubject(userId)
+                .setId(jti)
+                .claim(TYPE_CLAIM, REFRESH)
+                .setIssuedAt(Date.from(now))
+                .setExpiration(Date.from(expiresAt))
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
+        return new IssuedRefreshToken(token, jti, expiresAt);
+    }
+
+    /** 서명·만료가 유효하고 typ=access 인 토큰만 true */
+    public boolean validateAccessToken(String token) {
+        return parse(token, ACCESS).isPresent();
+    }
+
+    /** access 토큰의 사용자 ID. 유효한 access 토큰이 아니면 null */
+    public String extractUserId(String token) {
+        return parse(token, ACCESS).map(Claims::getSubject).orElse(null);
+    }
+
+    /** 유효한 refresh 토큰(typ=refresh, jti 있음)이면 그 정보를 돌려준다 */
+    public Optional<RefreshClaims> parseRefreshToken(String token) {
+        return parse(token, REFRESH)
+                .filter(c -> c.getId() != null && c.getSubject() != null)
+                .map(c -> new RefreshClaims(c.getSubject(), c.getId(), c.getExpiration().toInstant()));
+    }
+
+    private Optional<Claims> parse(String token, String expectedType) {
+        if (token == null || token.isBlank()) return Optional.empty();
         try {
-            Claims claims = Jwts.claims();
-            claims.setSubject(userId);
-
-            String token = Jwts.builder()
-                    .setClaims(claims)
-                    .setIssuedAt(new Date())
-                    .setExpiration(new Date(System.currentTimeMillis()+1000L*60*60*24*14)) // 14일
-                    .signWith(key, SignatureAlgorithm.HS256)
-                    .compact();
-            log.debug("Refresh Token 생성 완료 (userId: {})", userId);
-            return token;
-        }catch (Exception e){
-            log.error("Refresh Token 생성 실패: {}", e.getMessage(), e);
-            throw new RuntimeException("Refresh Token 생성 중 오류 발생", e);
-        }
-    }
-
-    /**
-     * JWT 유효성 검증
-     * @param token JWT 문자열
-     * @return 유효하면 true, 그렇지 않으면 false
-     */
-    public boolean validateJwt(String token){
-        try {
-            if(token == null || token.isEmpty()){
-                log.warn("JWT 검증 실패: 토큰이 비어 있음");
-                return false;
-            }
-
-            Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token);
-            return true;
-        } catch (ExpiredJwtException e) {
-            log.warn("JWT 만료됨: {}", e.getMessage());
-        } catch (UnsupportedJwtException e) {
-            log.warn("지원하지 않는 JWT 형식: {}", e.getMessage());
-        } catch (MalformedJwtException e) {
-            log.warn("JWT 구조가 올바르지 않음: {}", e.getMessage());
-        } catch (JwtException e) {
-            log.warn("JWT 일반 오류: {}", e.getMessage());
-        } catch (Exception e) {
-            log.error("JWT 검증 중 알 수 없는 오류 발생: {}", e.getMessage(), e);
-        }
-        return false;
-    }
-
-    /**
-     * JWT에서 사용자 ID 추출
-     * @param token JWT 문자열
-     * @return JWT subject (providerId)
-     */
-    public String extractUserId(String token){
-        try{
-            if (token == null || token.isEmpty()) {
-                log.warn("토큰이 비어 있어 사용자 ID 추출 불가");
-                return null;
-            }
-
-            String userId = Jwts.parserBuilder()
+            Claims claims = Jwts.parserBuilder()
                     .setSigningKey(key)
                     .build()
                     .parseClaimsJws(token)
-                    .getBody()
-                    .getSubject(); // Subject에 사용자 ID 저장됨
-
-            log.debug("JWT에서 사용자 ID 추출 완료: {}", userId);
-            return userId;
-        }catch (ExpiredJwtException e) {
-            log.warn("JWT 만료로 인해 사용자 ID 추출 실패: {}", e.getMessage());
-        } catch (JwtException e) {
-            log.warn("JWT 파싱 실패: {}", e.getMessage());
-        } catch (Exception e) {
-            log.error("JWT 파싱 중 알 수 없는 오류 발생: {}", e.getMessage(), e);
+                    .getBody();
+            if (!expectedType.equals(claims.get(TYPE_CLAIM, String.class))) {
+                log.warn("JWT 종류 불일치: expected={}", expectedType);
+                return Optional.empty();
+            }
+            return Optional.of(claims);
+        } catch (ExpiredJwtException e) {
+            log.debug("JWT 만료됨");
+        } catch (JwtException | IllegalArgumentException e) {
+            log.warn("JWT 검증 실패: {}", e.getMessage());
         }
-        return null;
+        return Optional.empty();
     }
-
 }
