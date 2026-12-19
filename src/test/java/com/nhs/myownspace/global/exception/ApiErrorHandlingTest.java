@@ -109,8 +109,8 @@ class ApiErrorHandlingTest {
         }
 
         @Test
-        void 이미지가_아닌_파일_업로드는_400() throws Exception {
-            var file = new MockMultipartFile("file", "note.txt", "text/plain", "hello".getBytes());
+        void 이름만_이미지인_가짜_파일_업로드는_400() throws Exception {
+            var file = new MockMultipartFile("file", "note.png", "image/png", "hello".getBytes());
             mvc.perform(multipart("/api/uploads/image").file(file).param("folder", "MYMEMORY").cookie(token))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.success").value(false));

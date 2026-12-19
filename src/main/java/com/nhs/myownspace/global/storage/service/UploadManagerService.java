@@ -1,8 +1,10 @@
 package com.nhs.myownspace.global.storage.service;
 
+import com.nhs.myownspace.global.exception.BadRequestException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import com.nhs.myownspace.global.storage.model.UploadedFile;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
+import com.nhs.myownspace.global.storage.util.ImageType;
 import com.nhs.myownspace.user.entity.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,8 +28,8 @@ public class UploadManagerService {
 
     // 임시 업로드
     @Transactional
-    public UploadResult uploadTemp(Long userId, MultipartFile file, UploadFolder folder) throws Exception {
-        String path = storageService.uploadPrivate(folder, file);
+    public UploadResult uploadTemp(Long userId, MultipartFile file, ImageType type, UploadFolder folder) {
+        String path = storageService.uploadPrivate(folder, file, type);
         String url = storageService.createSignedUrl(path);
 
         User userRef = User.builder()
@@ -42,6 +44,33 @@ public class UploadManagerService {
 
         uploadedFileRepository.save(meta);
         return new UploadResult(path, url);
+    }
+
+    /**
+     * 글에 붙이려는 이미지 경로가 모두 "이 사용자가 업로드한 것"인지 확인 (저장소 IDOR 방지).
+     * - alreadyAttached: 수정 시 이 글에 이미 붙어 있던 경로 (그대로 두는 것은 허용)
+     * - 빈 값/중복은 걸러서 정리된 목록을 돌려준다
+     * - 하나라도 남의 경로이거나 업로드 기록이 없으면 400
+     */
+    public List<String> requireOwnedPaths(Long userId, Collection<String> paths, Collection<String> alreadyAttached) {
+        if (paths == null || paths.isEmpty()) return List.of();
+
+        List<String> requested = paths.stream()
+                .filter(p -> p != null && !p.isBlank())
+                .distinct()
+                .toList();
+
+        Set<String> allowed = new HashSet<>(alreadyAttached == null ? List.of() : alreadyAttached);
+        List<String> toCheck = requested.stream().filter(p -> !allowed.contains(p)).toList();
+        if (!toCheck.isEmpty()) {
+            uploadedFileRepository.findByUser_IdAndPathIn(userId, toCheck)
+                    .forEach(f -> allowed.add(f.getPath()));
+        }
+
+        if (!allowed.containsAll(requested)) {
+            throw new BadRequestException("사용할 수 없는 이미지가 포함되어 있습니다.");
+        }
+        return requested;
     }
 
     // 글 저장 시 사용 확정 (String path 일 경우 오버로딩)
