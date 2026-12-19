@@ -39,7 +39,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter{
             String jwt = extractJwtFromCookies(request);
 
             // JWT 유효성 검증 및 사용자 식별
-            if(jwt!=null && jwtService.validateJwt(jwt)){
+            if(jwt!=null && jwtService.validateAccessToken(jwt)){
                 String userId = jwtService.extractUserId(jwt);
 
                 if (userId != null){

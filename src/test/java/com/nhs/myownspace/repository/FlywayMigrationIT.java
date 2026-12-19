@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FlywayMigrationIT extends IntegrationTestSupport {
 
     private static final List<String> APP_TABLES = List.of(
-            "user_info", "user_oauth", "schedule", "diary", "my_memory", "book_report", "uploaded_file"
+            "user_info", "user_oauth", "schedule", "diary", "my_memory", "book_report", "uploaded_file",
+            "refresh_token"
     );
 
     @Autowired Flyway flyway;

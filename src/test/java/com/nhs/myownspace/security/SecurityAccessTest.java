@@ -4,7 +4,6 @@ import com.nhs.myownspace.diary.entity.Diary;
 import com.nhs.myownspace.diary.repository.DiaryRepository;
 import com.nhs.myownspace.support.TestAuth;
 import com.nhs.myownspace.user.entity.User;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -101,7 +100,6 @@ class SecurityAccessTest {
     class Target {
 
         @Test
-        @Disabled("auth-hardening: 토큰 종류 구분 후 활성화")
         void refresh_토큰을_access_쿠키에_넣어도_인증되면_안_된다() throws Exception {
             User me = auth.createUser("me");
             var refreshAsAccess = new jakarta.servlet.http.Cookie("token", auth.refreshCookie(me).getValue());

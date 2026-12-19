@@ -2,6 +2,8 @@ package com.nhs.myownspace.auth.controller;
 
 import com.nhs.myownspace.auth.dto.AuthResult;
 import com.nhs.myownspace.auth.service.AuthService;
+import com.nhs.myownspace.auth.service.JwtService;
+import com.nhs.myownspace.auth.service.RefreshTokenService;
 import com.nhs.myownspace.global.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +21,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AuthController {
 
+    private static final String ACCESS_COOKIE = "token";
+    private static final String REFRESH_COOKIE = "refresh_token";
+
     private final AuthService authService;
 
     /**
@@ -33,105 +38,69 @@ public class AuthController {
                     .body(ApiResponse.error(result.getMessage()));
         }
 
-        // 4. 쿠키 생성
-        ResponseCookie accessCookie = ResponseCookie.from("token", result.getAccessToken())
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .maxAge(Duration.ofHours(1))
-                .build();
-
-        ResponseCookie refreshCookie = ResponseCookie.from("refresh_token", result.getRefreshToken())
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .maxAge(Duration.ofDays(14))
-                .build();
-
-        // 5. 응답
-        return ResponseEntity.ok()
-                .headers(h -> {
-                    h.add(HttpHeaders.SET_COOKIE, accessCookie.toString());
-                    h.add(HttpHeaders.SET_COOKIE, refreshCookie.toString());
-                })
-                .body(ApiResponse.ok(null,"login success"));
-
+        return withTokenCookies(result.getAccessToken(), result.getRefreshToken())
+                .body(ApiResponse.ok(null, "login success"));
     }
 
     /**
      * 로그인 인증 확인 (JWT 검증)
      */
     @GetMapping("/check")
-    public ResponseEntity<?> checkLogin(@CookieValue(value = "token", required = false) String token){
+    public ResponseEntity<?> checkLogin(@CookieValue(value = ACCESS_COOKIE, required = false) String token){
 
-        boolean valid = authService.isValidToken(token);
-
-        if(!valid){
+        if(!authService.isValidToken(token)){
             return ResponseEntity.status(401)
                     .body(ApiResponse.error("invalid or expired access token"));
         }
 
         return ResponseEntity.ok(ApiResponse.ok(null));
-
     }
 
     /**
-     * Access Token 만료 시 Refresh Token으로 재발급
+     * Access Token 만료 시 Refresh Token으로 재발급.
+     * refresh 토큰도 매번 새로 바꾼다(rotation). 실패하면 401.
      */
     @GetMapping("/refresh")
-    public ResponseEntity<?> refreshToken(@CookieValue(value = "refresh_token", required = false) String refreshToken){
+    public ResponseEntity<?> refreshToken(@CookieValue(value = REFRESH_COOKIE, required = false) String refreshToken){
 
-        AuthResult result = authService.refreshToken(refreshToken);
+        RefreshTokenService.TokenPair tokens = authService.refreshToken(refreshToken);
 
-        if (!result.isSuccess()){
-            return ResponseEntity.status(401)
-                    .body(ApiResponse.error(result.getMessage()));
-        }
-
-        // 새 Access token 쿠키 생성
-        ResponseCookie newCookie = ResponseCookie.from("token", result.getAccessToken())
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .maxAge(Duration.ofHours(1))
-                .build();
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, newCookie.toString())
+        return withTokenCookies(tokens.accessToken(), tokens.refreshToken())
                 .body(ApiResponse.ok(null, "refreshed"));
     }
 
     /**
-     * 로그아웃 (쿠키 즉시 만료)
+     * 로그아웃 (refresh 토큰 폐기 + 쿠키 즉시 만료)
      */
     @PostMapping("/logout")
-    public ResponseEntity<?> logout() {
+    public ResponseEntity<?> logout(@CookieValue(value = REFRESH_COOKIE, required = false) String refreshToken) {
 
-        ResponseCookie deleteAccess = ResponseCookie.from("token", "")
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .maxAge(0)
-                .build();
-
-        ResponseCookie deleteRefresh = ResponseCookie.from("refresh_token", "")
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .maxAge(0)
-                .build();
+        authService.logout(refreshToken);
 
         return ResponseEntity.ok()
                 .headers(h -> {
-                    h.add(HttpHeaders.SET_COOKIE, deleteAccess.toString());
-                    h.add(HttpHeaders.SET_COOKIE, deleteRefresh.toString());
+                    h.add(HttpHeaders.SET_COOKIE, cookie(ACCESS_COOKIE, "", Duration.ZERO).toString());
+                    h.add(HttpHeaders.SET_COOKIE, cookie(REFRESH_COOKIE, "", Duration.ZERO).toString());
                 })
                 .body(ApiResponse.ok(null, "logout success"));
+    }
+
+    private static ResponseEntity.BodyBuilder withTokenCookies(String accessToken, String refreshToken) {
+        return ResponseEntity.ok()
+                .headers(h -> {
+                    h.add(HttpHeaders.SET_COOKIE, cookie(ACCESS_COOKIE, accessToken, JwtService.ACCESS_TTL).toString());
+                    h.add(HttpHeaders.SET_COOKIE, cookie(REFRESH_COOKIE, refreshToken, JwtService.REFRESH_TTL).toString());
+                });
+    }
+
+    private static ResponseCookie cookie(String name, String value, Duration maxAge) {
+        return ResponseCookie.from(name, value)
+                .httpOnly(true)
+                .secure(true)
+                .path("/")
+                .sameSite("None")
+                .maxAge(maxAge)
+                .build();
     }
 
     /**
