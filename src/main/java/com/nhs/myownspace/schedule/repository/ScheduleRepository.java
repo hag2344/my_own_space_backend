@@ -14,6 +14,21 @@ import java.util.Optional;
 public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
     List<Schedule> findByUser_Id(Long userId);
 
+    /** [from, toExclusive) 와 겹치는 일정. 종료일이 없는 옛 일정은 시작 시각으로 판단한다 */
+    @Query("""
+        select s
+        from Schedule s
+        where s.user.id = :userId
+          and s.startDate < :toExclusive
+          and coalesce(s.endDate, s.startDate) >= :from
+        order by s.startDate asc
+    """)
+    List<Schedule> findOverlapping(
+            @Param("userId") Long userId,
+            @Param("from") LocalDateTime from,
+            @Param("toExclusive") LocalDateTime toExclusive
+    );
+
     Optional<Schedule> findByIdAndUser_Id(Long id, Long userId);
 
     @Query("""

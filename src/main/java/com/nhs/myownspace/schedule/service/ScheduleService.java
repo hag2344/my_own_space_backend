@@ -1,5 +1,6 @@
 package com.nhs.myownspace.schedule.service;
 
+import com.nhs.myownspace.global.exception.BadRequestException;
 import com.nhs.myownspace.global.exception.NotFoundException;
 import com.nhs.myownspace.schedule.dto.ScheduleMapper;
 import com.nhs.myownspace.schedule.dto.ScheduleRequestDto;
@@ -11,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -33,11 +35,23 @@ public class ScheduleService {
                 .toList();
     }
 
+    /** 기간(from ~ to, 양 끝 날짜 포함)과 겹치는 내 일정 조회 */
+    public List<ScheduleResponseDto> getMySchedules(Long userId, LocalDate from, LocalDate to) {
+        if (from == null && to == null) return getMySchedules(userId);
+        if (from == null || to == null || to.isBefore(from)) {
+            throw new BadRequestException("조회 기간이 올바르지 않습니다.");
+        }
+        return scheduleRepository.findOverlapping(userId, from.atStartOfDay(), to.plusDays(1).atStartOfDay()).stream()
+                .map(ScheduleMapper::responseDto)
+                .toList();
+    }
+
     /** 일정 생성 */
     @Transactional
     public ScheduleResponseDto create(Long userId, ScheduleRequestDto req) {
-        Schedule saved = scheduleRepository.save(ScheduleMapper.createEntity(req, userId));
-        return ScheduleMapper.responseDto(saved);
+        Schedule schedule = ScheduleMapper.createEntity(req, userId);
+        requireValidPeriod(schedule);
+        return ScheduleMapper.responseDto(scheduleRepository.save(schedule));
     }
 
     /** 일정 수정 */
@@ -45,6 +59,7 @@ public class ScheduleService {
     public ScheduleResponseDto update(Long userId, Long id, ScheduleRequestDto req) {
         Schedule schedule = findMine(userId, id);
         ScheduleMapper.updateEntity(schedule, req);
+        requireValidPeriod(schedule); // 예외가 나면 롤백되어 변경이 저장되지 않는다
         return ScheduleMapper.responseDto(schedule);
     }
 
@@ -52,6 +67,12 @@ public class ScheduleService {
     @Transactional
     public void delete(Long userId, Long id) {
         scheduleRepository.delete(findMine(userId, id));
+    }
+
+    private static void requireValidPeriod(Schedule schedule) {
+        if (schedule.getEndDate().isBefore(schedule.getStartDate())) {
+            throw new BadRequestException("종료일은 시작일보다 빠를 수 없습니다.");
+        }
     }
 
     /** 본인 일정이 아니면(또는 없으면) 404 — 남의 데이터 존재 여부도 노출하지 않음 */

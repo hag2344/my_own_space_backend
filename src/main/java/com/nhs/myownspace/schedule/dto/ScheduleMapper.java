@@ -4,6 +4,11 @@ import com.nhs.myownspace.global.util.DateFormatUtil;
 import com.nhs.myownspace.schedule.entity.Schedule;
 import com.nhs.myownspace.user.entity.User;
 
+/**
+ * 날짜 규칙: API 와 DB 모두 종료일은 "포함"이다. (12/16 하루 일정 = 12/16 ~ 12/16)
+ * - 하루종일: API 는 날짜만("2026-12-16"), DB 는 00:00 ~ 23:59
+ * - FullCalendar 의 "종료일 미포함" 규칙은 프론트 매퍼에서만 변환한다
+ */
 public class ScheduleMapper {
 
     /**
@@ -15,8 +20,8 @@ public class ScheduleMapper {
         return ScheduleResponseDto.builder()
                 .id(schedule.getId())
                 .title(schedule.getTitle())
-                .startDate(schedule.getStartDate() != null ? schedule.getStartDate().toString() : null)
-                .endDate(schedule.getEndDate() != null ? schedule.getEndDate().toString() : null)
+                .startDate(DateFormatUtil.toStr(schedule.getStartDate(), schedule.isAllDay()))
+                .endDate(DateFormatUtil.toStr(schedule.getEndDate(), schedule.isAllDay()))
                 .allDay(schedule.isAllDay())
                 .location(schedule.getLocation())
                 .color(schedule.getColor())

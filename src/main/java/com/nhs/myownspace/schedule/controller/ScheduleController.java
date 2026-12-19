@@ -7,10 +7,12 @@ import com.nhs.myownspace.schedule.dto.ScheduleResponseDto;
 import com.nhs.myownspace.schedule.service.ScheduleService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -20,12 +22,14 @@ public class ScheduleController {
 
     private final ScheduleService scheduleService;
 
-    /** 전체 일정 조회 (내 일정) */
+    /** 내 일정 조회. from/to(양 끝 포함, yyyy-MM-dd)를 주면 그 기간과 겹치는 일정만, 없으면 전체 */
     @GetMapping
     public ResponseEntity<ApiResponse<List<ScheduleResponseDto>>> getSchedules(
-            @AuthenticationPrincipal LoginUser user
+            @AuthenticationPrincipal LoginUser user,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(scheduleService.getMySchedules(user.userId())));
+        return ResponseEntity.ok(ApiResponse.ok(scheduleService.getMySchedules(user.userId(), from, to)));
     }
 
     /** 일정 생성 */
