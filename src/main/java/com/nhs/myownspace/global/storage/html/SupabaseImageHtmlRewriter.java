@@ -11,9 +11,15 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.Set;
 
 /**
- * HTML 안의 Supabase 이미지(<img src="...">)들을 새로 발급한 signed URL로 바꿔주는 공용 컴포넌트
+ * HTML 본문 안의 우리 저장소(Supabase) 이미지 처리.
+ * - 저장소 이미지는 "이 글에 등록되고 소유가 확인된 경로(allowedPaths)"만 남기고 나머지는 제거한다.
+ *   (남의 경로를 본문에 숨겨 넣어 서명 URL을 받아 가는 저장소 IDOR 방지)
+ * - 조회 시 남은 이미지는 새 signed URL 로 바꿔 준다.
+ * - 우리 저장소가 아닌 외부 이미지는 건드리지 않는다.
  */
 @Slf4j
 @Component
@@ -22,43 +28,41 @@ public class SupabaseImageHtmlRewriter {
 
     private final StorageService storageService;
 
-    /**
-     * HTML 안의 <img src="..."> 중 Supabase Storage 이미지만
-     * fresh signed URL 로 교체해서 반환
-     */
-    public String rewriteImgSrcWithSignedUrl(String html) {
+    /** 저장 시: allowedPaths 에 없는 저장소 이미지를 제거 */
+    public String removeUnlistedStorageImages(String html, Collection<String> allowedPaths) {
+        return process(html, allowedPaths, false);
+    }
+
+    /** 조회 시: allowedPaths 의 저장소 이미지는 새 signed URL 로 교체, 나머지 저장소 이미지는 제거 */
+    public String rewriteImgSrcWithSignedUrl(String html, Collection<String> allowedPaths) {
+        return process(html, allowedPaths, true);
+    }
+
+    private String process(String html, Collection<String> allowedPaths, boolean sign) {
         if (html == null || html.isBlank()) return html;
+        Set<String> allowed = allowedPaths == null ? Set.of() : Set.copyOf(allowedPaths);
 
-        try {
-            Document doc = Jsoup.parseBodyFragment(html);
+        Document doc = Jsoup.parseBodyFragment(html);
+        doc.outputSettings().prettyPrint(false);
 
-            for (Element img : doc.select("img[src]")) {
-                String src = img.attr("src");
-                if (src == null || src.isBlank()) continue;
+        for (Element img : doc.select("img[src]")) {
+            String objectPath = extractSupabaseObjectPath(img.attr("src"));
+            if (objectPath == null || objectPath.isBlank()) continue; // 외부 이미지
 
-                // Supabase signed URL 이면 object path 추출
-                String objectPath = extractSupabaseObjectPath(src);
-                if (objectPath == null || objectPath.isBlank()) {
-                    // 우리 스토리지 아닌 외부 URL이면 그대로 둔다
-                    continue;
-                }
-
+            if (!allowed.contains(objectPath)) {
+                log.warn("[SupabaseImageHtmlRewriter] 등록되지 않은 저장소 이미지 제거 path={}", objectPath);
+                img.remove();
+                continue;
+            }
+            if (sign) {
                 try {
-                    String freshSignedUrl = storageService.createSignedUrl(objectPath);
-                    img.attr("src", freshSignedUrl);
+                    img.attr("src", storageService.createSignedUrl(objectPath));
                 } catch (Exception e) {
                     log.warn("[SupabaseImageHtmlRewriter] signed url 생성 실패 path={}", objectPath, e);
                 }
             }
-
-            // body 안쪽 HTML만 반환 (Toast UI에서 그대로 렌더 가능)
-            return doc.body().html();
-
-        } catch (Exception e) {
-            log.warn("[SupabaseImageHtmlRewriter] HTML 이미지 src 재작성 실패", e);
-            // 파싱 실패하면 원본 그대로 반환
-            return html;
         }
+        return doc.body().html();
     }
 
     /**

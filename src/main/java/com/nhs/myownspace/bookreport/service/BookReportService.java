@@ -55,6 +55,7 @@ public class BookReportService {
     /** 독서 기록 생성 */
     @Transactional
     public BookReportResponseDto create(Long userId, BookReportRequestDto req) {
+        requireOwnedCover(userId, req.getImagePath(), null);
         BookReport saved = bookReportRepository.save(BookReportMapper.createEntity(req, userId));
         log.info("독서 기록 생성 완료 id={}", saved.getId());
 
@@ -68,6 +69,7 @@ public class BookReportService {
     public BookReportResponseDto update(Long userId, Long id, BookReportRequestDto req) {
         BookReport bookReport = findMine(userId, id);
         String oldPath = bookReport.getImagePath();
+        requireOwnedCover(userId, req.getImagePath(), oldPath);
 
         BookReportMapper.updateEntity(bookReport, req);
         log.info("독서 기록 수정 완료 id={}", id);
@@ -92,6 +94,12 @@ public class BookReportService {
         uploadManagerService.deleteByRef(userId, REF_TYPE, bookReport.getId());
         bookReportRepository.delete(bookReport);
         log.info("독서 기록 삭제 성공 id={}", id);
+    }
+
+    /** 표지 이미지는 내가 업로드한 경로만 허용 (기존 표지 유지는 허용). 아니면 400 */
+    private void requireOwnedCover(Long userId, String imagePath, String oldPath) {
+        if (isBlank(imagePath)) return;
+        uploadManagerService.requireOwnedPaths(userId, List.of(imagePath), isBlank(oldPath) ? List.of() : List.of(oldPath));
     }
 
     private BookReport findMine(Long userId, Long id) {

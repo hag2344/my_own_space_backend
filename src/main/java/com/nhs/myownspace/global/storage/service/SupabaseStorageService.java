@@ -2,6 +2,7 @@ package com.nhs.myownspace.global.storage.service;
 
 import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
+import com.nhs.myownspace.global.storage.util.ImageType;
 import io.netty.channel.ChannelOption;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -54,9 +55,9 @@ public class SupabaseStorageService implements StorageService {
     }
 
     @Override
-    public String uploadPrivate(UploadFolder folder, MultipartFile file) throws Exception {
-        String ext = safeExt(file.getOriginalFilename());
-        String path = folder.name().toLowerCase() + "/" + UUID.randomUUID() + ext;
+    public String uploadPrivate(UploadFolder folder, MultipartFile file, ImageType type) {
+        // 확장자는 사용자가 보낸 파일 이름이 아니라 검사로 판별한 실제 형식 기준
+        String path = folder.name().toLowerCase() + "/" + UUID.randomUUID() + type.extension();
 
         String objectPath = String.format("/storage/v1/object/%s/%s", bucket, path);
         log.info("[Storage] upload start bucket={}, path={}, size={}", bucket, path, file.getSize());
@@ -65,8 +66,10 @@ public class SupabaseStorageService implements StorageService {
                     .uri(objectPath)
                     .header("Authorization", "Bearer " + serviceRoleKey)
                     .header("apikey", serviceRoleKey)
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .bodyValue(file.getBytes())
+                    .contentType(MediaType.parseMediaType(type.contentType()))
+                    .contentLength(file.getSize())
+                    // 파일 전체를 메모리에 올리지 않고 스트림으로 전송
+                    .bodyValue(file.getResource())
                     .retrieve()
                     .toBodilessEntity()
                     .block(Duration.ofSeconds(30)); // 전체 HTTP 요청 타임아웃도 명시
@@ -155,13 +158,6 @@ public class SupabaseStorageService implements StorageService {
                 .block(Duration.ofSeconds(30));
 
         log.info("[Storage] delete success path={}", path);
-    }
-
-    private String safeExt(String filename) {
-        if (filename == null) return "";
-        int idx = filename.lastIndexOf('.');
-        if (idx < 0) return "";
-        return filename.substring(idx).toLowerCase();
     }
 
     public String safeSignedUrl(String path) {

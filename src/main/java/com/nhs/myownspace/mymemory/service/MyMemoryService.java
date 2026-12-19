@@ -1,6 +1,7 @@
 package com.nhs.myownspace.mymemory.service;
 
 import com.nhs.myownspace.global.exception.NotFoundException;
+import com.nhs.myownspace.global.security.HtmlSanitizer;
 import com.nhs.myownspace.global.storage.html.SupabaseImageHtmlRewriter;
 import com.nhs.myownspace.global.storage.media.ThumbnailUrlResolver;
 import com.nhs.myownspace.global.storage.service.UploadManagerService;
@@ -36,6 +37,7 @@ public class MyMemoryService {
     private final UploadManagerService uploadManagerService; // 이미지 메타/정리
     private final SupabaseImageHtmlRewriter supabaseImageHtmlRewriter;
     private final ThumbnailUrlResolver thumbnailUrlResolver;
+    private final HtmlSanitizer htmlSanitizer;
 
     /** 내 추억 목록 (제목/내용 검색) */
     public Page<MyMemoryResponseDto> getMyMemories(Long userId, int page, int size, String q) {
@@ -65,6 +67,7 @@ public class MyMemoryService {
     /** 내 추억 생성 */
     @Transactional
     public MyMemoryResponseDto create(Long userId, MyMemoryRequestDto req) {
+        cleanRequest(userId, req, List.of());
         MyMemory saved = myMemoryRepository.save(MyMemoryMapper.createEntity(req, userId));
         log.info("내 추억 생성 완료 id={}", saved.getId());
 
@@ -79,6 +82,7 @@ public class MyMemoryService {
     public MyMemoryResponseDto update(Long userId, Long id, MyMemoryRequestDto req) {
         MyMemory myMemory = findMine(userId, id);
         List<String> oldPaths = MyMemoryMapper.fromJson(myMemory.getImagePathsJson());
+        cleanRequest(userId, req, oldPaths);
 
         MyMemoryMapper.updateEntity(myMemory, req);
         log.info("내 추억 수정 완료 id={}", id);
@@ -100,6 +104,18 @@ public class MyMemoryService {
         log.info("내 추억 삭제 성공 id={}", id);
     }
 
+    /**
+     * 저장 전 요청 정리
+     * - 이미지 경로: 내가 업로드한 것만 허용 (아니면 400)
+     * - 본문 HTML: 스크립트성 요소 제거 + 등록되지 않은 저장소 이미지 제거
+     */
+    private void cleanRequest(Long userId, MyMemoryRequestDto req, List<String> alreadyAttached) {
+        List<String> paths = uploadManagerService.requireOwnedPaths(userId, req.getImagePaths(), alreadyAttached);
+        String html = htmlSanitizer.sanitize(req.getContentHtml());
+        req.setImagePaths(paths);
+        req.setContentHtml(supabaseImageHtmlRewriter.removeUnlistedStorageImages(html, paths));
+    }
+
     private MyMemory findMine(Long userId, Long id) {
         return myMemoryRepository.findByIdAndUser_Id(id, userId)
                 .orElseThrow(() -> new NotFoundException("추억을 찾을 수 없습니다."));
@@ -108,7 +124,9 @@ public class MyMemoryService {
     private MyMemoryResponseDto toDetailResponse(MyMemory m) {
         List<String> paths = MyMemoryMapper.fromJson(m.getImagePathsJson());
         String thumbnailUrl = thumbnailUrlResolver.resolveFirstOrNull(paths);
-        String signedHtml = supabaseImageHtmlRewriter.rewriteImgSrcWithSignedUrl(m.getContentHtml());
+        // 예전에 정화 없이 저장된 글도 있으므로 조회할 때도 한 번 더 정화
+        String safeHtml = htmlSanitizer.sanitize(m.getContentHtml());
+        String signedHtml = supabaseImageHtmlRewriter.rewriteImgSrcWithSignedUrl(safeHtml, paths);
         return MyMemoryMapper.responseDto(m, paths, thumbnailUrl, signedHtml);
     }
 }
