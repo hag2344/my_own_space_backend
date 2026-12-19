@@ -32,7 +32,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 public abstract class IntegrationTestSupport {
 
     @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
 
     static {
         // Docker 가 없으면 띄우지 않는다 (그 경우 테스트는 disabledWithoutDocker 로 skip)

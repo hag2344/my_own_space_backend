@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -71,5 +73,22 @@ class HomeTimeZoneTest {
                 .andExpect(jsonPath("$.data.todayScheduleCount").value(1))
                 .andExpect(jsonPath("$.data.todaySchedules[0].title").value("오늘 9시 회의"))
                 .andExpect(jsonPath("$.data.todayDiary.title").value("새해 일기"));
+    }
+
+    @Test
+    void 어제_하루종일_일정은_오늘_일정에_보이지_않는다() throws Exception {
+        User me = auth.createUser("me");
+        for (String day : new String[]{"2029-12-31", "2030-01-01"}) {
+            mvc.perform(post("/api/schedule").cookie(auth.accessCookie(me))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"title":"%s 휴가","startDate":"%s","endDate":"%s","allDay":true}
+                                    """.formatted(day, day, day)))
+                    .andExpect(status().isOk());
+        }
+
+        mvc.perform(get("/api/home/summary").cookie(auth.accessCookie(me)))
+                .andExpect(jsonPath("$.data.todayScheduleCount").value(1))
+                .andExpect(jsonPath("$.data.todaySchedules[0].title").value("2030-01-01 휴가"));
     }
 }
