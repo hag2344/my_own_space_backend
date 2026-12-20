@@ -7,7 +7,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import com.nhs.myownspace.bookreport.entity.BookReport;
 import com.nhs.myownspace.bookreport.repository.BookReportRepository;
 import com.nhs.myownspace.diary.entity.Diary;
@@ -22,12 +21,14 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
+/** 홈 요약. 조회마다 DB 연결을 바로 돌려주고, 썸네일 서명(저장소 HTTP 호출)은 마지막에 한 번만 한다 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class HomeService {
 
     private final ScheduleRepository scheduleRepository;
@@ -60,39 +61,30 @@ public class HomeService {
         // 4) 최신 독서기록 3개
         List<BookReport> books = bookReportRepository.findTop3ByUser_IdOrderByCreatedAtDesc(userId);
 
+        // 5) 썸네일 서명 URL 은 한 번에 묶어서 발급
+        List<String> thumbnailPaths = new ArrayList<>();
+        memories.forEach(m -> thumbnailPaths.add(memoryThumbnailPath(m)));
+        books.forEach(b -> thumbnailPaths.add(b.getImagePath()));
+        Map<String, String> urls = thumbnailUrlResolver.resolveAll(thumbnailPaths);
+
         return HomeSummaryResponseDto.builder()
                 .todayScheduleCount(todayCount)
                 .todaySchedules(todayTop3.stream().map(HomeMapper::toScheduleDto).toList())
                 .todayDiary(todayDiary != null ? HomeMapper.toDiaryDto(todayDiary) : null)
                 .latestMemories(
                         memories.stream()
-                                .map(m -> {
-                                    String thumbnailUrl = extractMemoryThumbnail(m);
-                                    return HomeMapper.toMemoryDto(m, thumbnailUrl);
-                                })
+                                .map(m -> HomeMapper.toMemoryDto(m, urls.get(memoryThumbnailPath(m))))
                                 .toList()
                         )
                 .latestBookReports(
                         books.stream()
-                                .map(b -> {
-                                    String thumbnailUrl = extractBookThumbnail(b);
-                                    return HomeMapper.toBookDto(b, thumbnailUrl);
-                                })
+                                .map(b -> HomeMapper.toBookDto(b, urls.get(b.getImagePath())))
                                 .toList()
                 )
                 .build();
     }
 
-    private String extractMemoryThumbnail(MyMemory m) {
-        List<String> paths = MyMemoryMapper.fromJson(m.getImagePathsJson());
-        if (paths == null || paths.isEmpty()) return null;
-        return thumbnailUrlResolver.resolveFirstOrNull(paths);
+    private static String memoryThumbnailPath(MyMemory m) {
+        return ThumbnailUrlResolver.firstPath(MyMemoryMapper.fromJson(m.getImagePathsJson()));
     }
-
-    private String extractBookThumbnail(BookReport b) {
-        String path = b.getImagePath();
-        return thumbnailUrlResolver.resolveOrNull(path);
-    }
-
-
 }

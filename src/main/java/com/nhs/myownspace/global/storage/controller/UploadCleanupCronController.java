@@ -1,6 +1,5 @@
 package com.nhs.myownspace.global.storage.controller;
 
-import com.nhs.myownspace.global.storage.model.UploadedFile;
 import com.nhs.myownspace.global.storage.service.UploadManagerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,7 +9,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Slf4j
 @RestController
@@ -41,11 +39,7 @@ public class UploadCleanupCronController {
             LocalDateTime cutoff = LocalDateTime.now().minusDays(2);
             log.info("[CronCleanup] start cutoff={}", cutoff);
 
-            List<UploadedFile> targets = uploadManagerService.findUnusedBefore(cutoff);
-            int total = targets.size();
-            log.info("[CronCleanup] found {} unused files before {}", total, cutoff);
-
-            targets.forEach(uploadManagerService::deletePhysicalAndMeta);
+            int total = uploadManagerService.cleanupUnusedBefore(cutoff);
 
             log.info("[CronCleanup] done deleted={}", total);
             return ResponseEntity.ok("deleted=" + total);
