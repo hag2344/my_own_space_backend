@@ -34,7 +34,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-                // CSRF 비활성화 (쿠키 SameSite 정책은 auth-hardening 작업에서 강화 예정)
+                // CSRF 토큰은 쓰지 않는다. 쿠키 SameSite=Lax + 허용하지 않은 Origin 을 CORS 필터가 403 으로 거부
+                // (CrossSiteRequestTest 로 확인)
                 .csrf(csrf -> csrf.disable())
                 // WebConfig의 CORS 설정을 Security에서도 활성화
                 .cors(cors -> {})

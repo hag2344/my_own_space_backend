@@ -5,6 +5,8 @@ import com.nhs.myownspace.auth.service.AuthService;
 import com.nhs.myownspace.auth.service.JwtService;
 import com.nhs.myownspace.auth.service.RefreshTokenService;
 import com.nhs.myownspace.global.dto.ApiResponse;
+import com.nhs.myownspace.global.exception.BadRequestException;
+import com.nhs.myownspace.global.security.SecretComparator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -23,14 +25,25 @@ public class AuthController {
 
     private static final String ACCESS_COOKIE = "token";
     private static final String REFRESH_COOKIE = "refresh_token";
+    /** 로그인을 시작할 때 프론트가 만들어 두는 일회용 값 (utils/kakaoLogin.js) */
+    private static final String STATE_COOKIE = "oauth_state";
+    private static final String STATE_COOKIE_PATH = "/api/auth/kakao";
 
     private final AuthService authService;
 
     /**
-     * Kakao 로그인 시 Access, Refresh Token 발급 + 최초 로그인 시 자동 회원가입
+     * Kakao 로그인 시 Access, Refresh Token 발급 + 최초 로그인 시 자동 회원가입.
+     * 로그인을 시작한 브라우저의 요청인지 state 로 확인한다 (로그인 CSRF 방지:
+     * 공격자의 인가 코드로 피해자를 공격자 계정에 로그인시키는 것을 막는다)
      */
     @GetMapping("/kakao")
-    public ResponseEntity<?> kakaoLogin(@RequestParam String code){
+    public ResponseEntity<?> kakaoLogin(@RequestParam String code,
+                                        @RequestParam(required = false) String state,
+                                        @CookieValue(value = STATE_COOKIE, required = false) String expectedState){
+        if (!SecretComparator.matches(expectedState, state)) {
+            throw new BadRequestException("로그인 요청을 확인할 수 없습니다. 다시 로그인해 주세요.");
+        }
+
         AuthResult result = authService.loginWithKakao(code);
 
         if (!result.isSuccess()) {
@@ -39,6 +52,7 @@ public class AuthController {
         }
 
         return withTokenCookies(result.getAccessToken(), result.getRefreshToken())
+                .header(HttpHeaders.SET_COOKIE, cookie(STATE_COOKIE, "", STATE_COOKIE_PATH, Duration.ZERO).toString())
                 .body(ApiResponse.ok(null, "login success"));
     }
 
@@ -94,11 +108,16 @@ public class AuthController {
     }
 
     private static ResponseCookie cookie(String name, String value, Duration maxAge) {
+        return cookie(name, value, "/", maxAge);
+    }
+
+    private static ResponseCookie cookie(String name, String value, String path, Duration maxAge) {
         return ResponseCookie.from(name, value)
                 .httpOnly(true)
                 .secure(true)
-                .path("/")
-                .sameSite("None")
+                .path(path)
+                // 프론트와 API 는 같은 출처(Vercel rewrite)라 다른 사이트 요청에 쿠키를 보낼 필요가 없다
+                .sameSite("Lax")
                 .maxAge(maxAge)
                 .build();
     }
