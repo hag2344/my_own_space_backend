@@ -16,13 +16,18 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Map;
 
+/**
+ * 독서 기록 서비스.
+ * DB 작업만 트랜잭션(tx)으로 묶고, 표지 서명(저장소 HTTP 호출)은 트랜잭션이 끝난 뒤에 한다.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class BookReportService {
 
     private static final String REF_TYPE = "BOOKREPORT";
@@ -34,6 +39,7 @@ public class BookReportService {
     private final BookReportRepository bookReportRepository;
     private final UploadManagerService uploadManagerService;
     private final ThumbnailUrlResolver thumbnailUrlResolver;
+    private final TransactionTemplate tx;
 
     /** 내 독서 기록 목록 (도서명 검색) */
     public Page<BookReportResponseDto> getBookReports(Long userId, int page, int size, String q) {
@@ -44,7 +50,10 @@ public class BookReportService {
                 ? bookReportRepository.findByUser_Id(userId, pageable)
                 : bookReportRepository.findByUser_IdAndBookNameContainingIgnoreCase(userId, keyword, pageable);
 
-        return result.map(this::toResponse);
+        // 표지 서명 URL 은 한 번에 묶어서 발급
+        Map<String, String> urls = thumbnailUrlResolver.resolveAll(
+                result.stream().map(BookReport::getImagePath).toList());
+        return result.map(b -> BookReportMapper.responseDto(b, urls.get(b.getImagePath())));
     }
 
     /** 독서 기록 단건 조회 */
@@ -53,37 +62,38 @@ public class BookReportService {
     }
 
     /** 독서 기록 생성 */
-    @Transactional
     public BookReportResponseDto create(Long userId, BookReportRequestDto req) {
-        requireOwnedCover(userId, req.getImagePath(), null);
-        BookReport saved = bookReportRepository.save(BookReportMapper.createEntity(req, userId));
+        BookReport saved = tx.execute(status -> {
+            requireOwnedCover(userId, req.getImagePath(), null);
+            BookReport created = bookReportRepository.save(BookReportMapper.createEntity(req, userId));
+            uploadManagerService.markUsed(userId, REF_TYPE, created.getId(), req.getImagePath());
+            return created;
+        });
         log.info("독서 기록 생성 완료 id={}", saved.getId());
-
-        uploadManagerService.markUsed(userId, REF_TYPE, saved.getId(), req.getImagePath());
-
         return toResponse(saved);
     }
 
     /** 독서 기록 수정 */
-    @Transactional
     public BookReportResponseDto update(Long userId, Long id, BookReportRequestDto req) {
-        BookReport bookReport = findMine(userId, id);
-        String oldPath = bookReport.getImagePath();
-        requireOwnedCover(userId, req.getImagePath(), oldPath);
+        BookReport updated = tx.execute(status -> {
+            BookReport bookReport = findMine(userId, id);
+            String oldPath = bookReport.getImagePath();
+            requireOwnedCover(userId, req.getImagePath(), oldPath);
 
-        BookReportMapper.updateEntity(bookReport, req);
+            BookReportMapper.updateEntity(bookReport, req);
+
+            uploadManagerService.markUsed(userId, REF_TYPE, id, req.getImagePath());
+            uploadManagerService.deleteRemovedOnUpdate(
+                    userId,
+                    REF_TYPE,
+                    id,
+                    isBlank(oldPath) ? List.of() : List.of(oldPath),
+                    isBlank(req.getImagePath()) ? List.of() : List.of(req.getImagePath())
+            );
+            return bookReport;
+        });
         log.info("독서 기록 수정 완료 id={}", id);
-
-        uploadManagerService.markUsed(userId, REF_TYPE, id, req.getImagePath());
-        uploadManagerService.deleteRemovedOnUpdate(
-                userId,
-                REF_TYPE,
-                id,
-                isBlank(oldPath) ? List.of() : List.of(oldPath),
-                isBlank(req.getImagePath()) ? List.of() : List.of(req.getImagePath())
-        );
-
-        return toResponse(bookReport);
+        return toResponse(updated);
     }
 
     /** 독서 기록 삭제 */
@@ -108,7 +118,9 @@ public class BookReportService {
     }
 
     private BookReportResponseDto toResponse(BookReport b) {
-        return BookReportMapper.responseDto(b, thumbnailUrlResolver.resolveOrNull(b.getImagePath()));
+        String path = b.getImagePath();
+        if (isBlank(path)) return BookReportMapper.responseDto(b, null);
+        return BookReportMapper.responseDto(b, thumbnailUrlResolver.resolveAll(List.of(path)).get(path));
     }
 
     private static boolean isBlank(String s) {

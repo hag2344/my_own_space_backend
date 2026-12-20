@@ -1,5 +1,8 @@
 package com.nhs.myownspace.global.storage.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import com.nhs.myownspace.global.storage.util.ImageType;
@@ -8,6 +11,7 @@ import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Service;
@@ -16,6 +20,11 @@ import org.springframework.web.multipart.MultipartFile;
 import reactor.netty.http.client.HttpClient;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,6 +44,16 @@ public class SupabaseStorageService implements StorageService {
     @Value("${supabase.sign-expires:3600}")
     private int expiresIn;
 
+    /** 요청 한 번에 보낼 최대 경로 수 */
+    private static final int MAX_BATCH = 500;
+
+    /**
+     * 발급한 서명 URL 재사용. 유효 시간의 절반까지만 써서, 받은 주소는 항상 절반 이상 유효하다.
+     * 주소가 그대로면 브라우저도 이미지를 다시 내려받지 않는다.
+     * (경로 소유 확인은 이 서비스를 부르기 전에 끝난다)
+     */
+    private Cache<String, String> signedUrlCache;
+
     // 나중에 HttpClient를 붙여서 생성할 거라 final 제거
     private WebClient webClient;
 
@@ -42,6 +61,11 @@ public class SupabaseStorageService implements StorageService {
     public void init() {
         // 설정값 로그로 한 번 확인
         log.info("[Supabase] url={}, bucket={}, expiresIn={}", supabaseUrl, bucket, expiresIn);
+
+        this.signedUrlCache = Caffeine.newBuilder()
+                .maximumSize(5_000)
+                .expireAfterWrite(Duration.ofSeconds(expiresIn / 2))
+                .build();
 
         // DNS queryTimeout 등을 명시적으로 지정한 HttpClient
         HttpClient httpClient = HttpClient.create()
@@ -88,86 +112,82 @@ public class SupabaseStorageService implements StorageService {
     }
 
     @Override
-    public String createSignedUrl(String path) {
-        String signPath = String.format("/storage/v1/object/sign/%s/%s", bucket, path);
-        log.info("[Storage] sign start path={}, expiresIn={}", path, expiresIn);
+    public Map<String, String> createSignedUrls(Collection<String> paths) {
+        Map<String, String> urls = new LinkedHashMap<>();
+        List<String> toSign = new ArrayList<>();
+        for (String path : new LinkedHashSet<>(paths)) {
+            String cached = signedUrlCache.getIfPresent(path);
+            if (cached != null) urls.put(path, cached);
+            else toSign.add(path);
+        }
 
+        for (int i = 0; i < toSign.size(); i += MAX_BATCH) {
+            Map<String, String> signed = requestSignedUrls(toSign.subList(i, Math.min(i + MAX_BATCH, toSign.size())));
+            signedUrlCache.putAll(signed);
+            urls.putAll(signed);
+        }
+        return urls;
+    }
+
+    /** POST /object/sign/{bucket} : 경로마다 결과(signedURL 또는 error)를 배열로 돌려준다 */
+    private Map<String, String> requestSignedUrls(List<String> paths) {
         try {
-            Map<String, Object> res = webClient.post()
-                    .uri(signPath)
+            List<SignResult> results = webClient.post()
+                    .uri("/storage/v1/object/sign/{bucket}", bucket)
                     .header("Authorization", "Bearer " + serviceRoleKey)
                     .header("apikey", serviceRoleKey)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(Map.of("expiresIn", expiresIn))
+                    .bodyValue(Map.of("expiresIn", expiresIn, "paths", paths))
                     .retrieve()
-                    .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {})
+                    .bodyToMono(new ParameterizedTypeReference<List<SignResult>>() {})
                     .block(Duration.ofSeconds(30));
 
-            if (res == null) {
-                log.error("[Storage] sign response null");
-                throw new RuntimeException("signed url 발급 실패: 응답이 null");
+            Map<String, String> urls = new LinkedHashMap<>();
+            for (SignResult r : results == null ? List.<SignResult>of() : results) {
+                if (r.signedURL() == null) {
+                    log.warn("[Storage] sign skipped path={}, error={}", r.path(), r.error());
+                } else {
+                    urls.put(r.path(), toAbsoluteUrl(r.signedURL()));
+                }
             }
-
-            Object signed = res.get("signedURL");
-            if (signed == null) {
-                signed = res.get("signedUrl");
-            }
-
-            if (signed == null) {
-                log.error("[Storage] sign response missing signed url: {}", res);
-                throw new RuntimeException("signed url 발급 실패");
-            }
-
-            String signedPath = String.valueOf(signed); // 보통 "/storage/v1/object/sign/..." 형태
-
-            // 1) 이미 풀 URL이면 그대로 사용
-            // 프론트에서 바로 <img src="...">로 쓸 수 있게 절대 URL로 만들어서 반환
-            if (signedPath.startsWith("http://") || signedPath.startsWith("https://")) {
-                return signedPath;
-            }
-
-            String normalized = signedPath.startsWith("/") ? signedPath.substring(1) : signedPath;
-
-            // 3) storage/v1 prefix 가 없으면 붙여준다
-            if (!normalized.startsWith("storage/v1/")) {
-                normalized = "storage/v1/" + normalized;
-            }
-
-            // 4) 최종 절대 URL
-            String finalUrl = supabaseUrl + "/" + normalized;
-            log.info("[Storage] signed url generated: {}", finalUrl);
-            return finalUrl;
-
+            return urls;
         } catch (Exception e) {
-            log.error("[Storage] sign error path={}", path, e);
             throw ExternalServiceException.failed("이미지 주소 발급에 실패했습니다.", e);
         }
     }
 
-    @Override
-    public void delete(String path) throws Exception {
-        String objectPath = String.format("/storage/v1/object/%s/%s", bucket, path);
-        log.info("[Storage] delete start bucket={}, path={}", bucket, path);
+    /** 응답은 "/object/sign/..." 형태 → 프론트에서 바로 쓸 수 있는 절대 URL 로 */
+    private String toAbsoluteUrl(String signedUrl) {
+        if (signedUrl.startsWith("http://") || signedUrl.startsWith("https://")) return signedUrl;
 
-        webClient.delete()
-                .uri(objectPath)
-                .header("Authorization", "Bearer " + serviceRoleKey)
-                .header("apikey", serviceRoleKey)
-                .retrieve()
-                .toBodilessEntity()
-                .block(Duration.ofSeconds(30));
-
-        log.info("[Storage] delete success path={}", path);
+        String path = signedUrl.startsWith("/") ? signedUrl.substring(1) : signedUrl;
+        if (!path.startsWith("storage/v1/")) path = "storage/v1/" + path;
+        return supabaseUrl + "/" + path;
     }
 
-    public String safeSignedUrl(String path) {
-        if (path == null || path.isBlank()) return null;
-
-        try {
-            return createSignedUrl(path);
-        } catch (Exception e) {
-            log.warn("[Home] signed url skipped. path={}", path);
-            return null;
+    /** DELETE /object/{bucket} : 여러 파일을 한 번에 삭제. 없는 파일은 저장소가 무시한다 */
+    @Override
+    public void delete(Collection<String> paths) {
+        List<String> targets = List.copyOf(paths);
+        for (int i = 0; i < targets.size(); i += MAX_BATCH) {
+            List<String> batch = targets.subList(i, Math.min(i + MAX_BATCH, targets.size()));
+            try {
+                webClient.method(HttpMethod.DELETE)
+                        .uri("/storage/v1/object/{bucket}", bucket)
+                        .header("Authorization", "Bearer " + serviceRoleKey)
+                        .header("apikey", serviceRoleKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("prefixes", batch))
+                        .retrieve()
+                        .toBodilessEntity()
+                        .block(Duration.ofSeconds(30));
+            } catch (Exception e) {
+                throw ExternalServiceException.failed("이미지 삭제에 실패했습니다.", e);
+            }
+            signedUrlCache.invalidateAll(batch);
         }
     }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record SignResult(String path, String error, String signedURL) {}
 }

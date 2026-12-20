@@ -18,13 +18,19 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+/**
+ * 내 추억 서비스.
+ * DB 작업만 트랜잭션(tx)으로 묶고, 이미지 서명(저장소 HTTP 호출)은 트랜잭션이 끝난 뒤에 한다.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class MyMemoryService {
 
     private static final String REF_TYPE = "MYMEMORY";
@@ -38,6 +44,7 @@ public class MyMemoryService {
     private final SupabaseImageHtmlRewriter supabaseImageHtmlRewriter;
     private final ThumbnailUrlResolver thumbnailUrlResolver;
     private final HtmlSanitizer htmlSanitizer;
+    private final TransactionTemplate tx;
 
     /** 내 추억 목록 (제목/내용 검색) */
     public Page<MyMemoryResponseDto> getMyMemories(Long userId, int page, int size, String q) {
@@ -48,11 +55,15 @@ public class MyMemoryService {
                 ? myMemoryRepository.findByUser_Id(userId, pageable)
                 : myMemoryRepository.searchByUser_IdAndKeyword(userId, keyword, pageable);
 
-        // imagePathsJson → List<String> + 첫 이미지 기준 썸네일 Signed URL
+        // 글마다 첫 이미지를 썸네일로. 서명 URL 은 한 번에 묶어서 발급
+        Map<Long, List<String>> pathsById = new HashMap<>();
+        result.forEach(m -> pathsById.put(m.getId(), MyMemoryMapper.fromJson(m.getImagePathsJson())));
+        Map<String, String> urls = thumbnailUrlResolver.resolveAll(
+                pathsById.values().stream().map(ThumbnailUrlResolver::firstPath).toList());
+
         return result.map(m -> {
-            List<String> paths = MyMemoryMapper.fromJson(m.getImagePathsJson());
-            String thumbnailUrl = thumbnailUrlResolver.resolveFirstOrNull(paths);
-            return MyMemoryMapper.responseDto(m, paths, thumbnailUrl);
+            List<String> paths = pathsById.get(m.getId());
+            return MyMemoryMapper.responseDto(m, paths, urls.get(ThumbnailUrlResolver.firstPath(paths)));
         });
     }
 
@@ -65,33 +76,35 @@ public class MyMemoryService {
     }
 
     /** 내 추억 생성 */
-    @Transactional
     public MyMemoryResponseDto create(Long userId, MyMemoryRequestDto req) {
-        cleanRequest(userId, req, List.of());
-        MyMemory saved = myMemoryRepository.save(MyMemoryMapper.createEntity(req, userId));
+        MyMemory saved = tx.execute(status -> {
+            cleanRequest(userId, req, List.of());
+            MyMemory created = myMemoryRepository.save(MyMemoryMapper.createEntity(req, userId));
+
+            // 이 글에서 사용하는 이미지들 used=true + refType/refId 매핑
+            uploadManagerService.markUsed(userId, REF_TYPE, created.getId(), req.getImagePaths());
+            return created;
+        });
         log.info("내 추억 생성 완료 id={}", saved.getId());
-
-        // 이 글에서 사용하는 이미지들 used=true + refType/refId 매핑
-        uploadManagerService.markUsed(userId, REF_TYPE, saved.getId(), req.getImagePaths());
-
         return toDetailResponse(saved);
     }
 
     /** 내 추억 수정 */
-    @Transactional
     public MyMemoryResponseDto update(Long userId, Long id, MyMemoryRequestDto req) {
-        MyMemory myMemory = findMine(userId, id);
-        List<String> oldPaths = MyMemoryMapper.fromJson(myMemory.getImagePathsJson());
-        cleanRequest(userId, req, oldPaths);
+        MyMemory updated = tx.execute(status -> {
+            MyMemory myMemory = findMine(userId, id);
+            List<String> oldPaths = MyMemoryMapper.fromJson(myMemory.getImagePathsJson());
+            cleanRequest(userId, req, oldPaths);
 
-        MyMemoryMapper.updateEntity(myMemory, req);
+            MyMemoryMapper.updateEntity(myMemory, req);
+
+            // 새로 사용되는 이미지 마킹 + 더 이상 쓰이지 않는 이미지 삭제
+            uploadManagerService.markUsed(userId, REF_TYPE, id, req.getImagePaths());
+            uploadManagerService.deleteRemovedOnUpdate(userId, REF_TYPE, id, oldPaths, req.getImagePaths());
+            return myMemory;
+        });
         log.info("내 추억 수정 완료 id={}", id);
-
-        // 새로 사용되는 이미지 마킹 + 더 이상 쓰이지 않는 이미지 삭제
-        uploadManagerService.markUsed(userId, REF_TYPE, id, req.getImagePaths());
-        uploadManagerService.deleteRemovedOnUpdate(userId, REF_TYPE, id, oldPaths, req.getImagePaths());
-
-        return toDetailResponse(myMemory);
+        return toDetailResponse(updated);
     }
 
     /** 내 추억 삭제 (매핑된 이미지 포함) */
@@ -123,10 +136,10 @@ public class MyMemoryService {
 
     private MyMemoryResponseDto toDetailResponse(MyMemory m) {
         List<String> paths = MyMemoryMapper.fromJson(m.getImagePathsJson());
-        String thumbnailUrl = thumbnailUrlResolver.resolveFirstOrNull(paths);
+        Map<String, String> urls = thumbnailUrlResolver.resolveAll(paths);
         // 예전에 정화 없이 저장된 글도 있으므로 조회할 때도 한 번 더 정화
         String safeHtml = htmlSanitizer.sanitize(m.getContentHtml());
-        String signedHtml = supabaseImageHtmlRewriter.rewriteImgSrcWithSignedUrl(safeHtml, paths);
-        return MyMemoryMapper.responseDto(m, paths, thumbnailUrl, signedHtml);
+        String signedHtml = supabaseImageHtmlRewriter.rewriteImgSrcWithSignedUrl(safeHtml, paths, urls);
+        return MyMemoryMapper.responseDto(m, paths, urls.get(ThumbnailUrlResolver.firstPath(paths)), signedHtml);
     }
 }

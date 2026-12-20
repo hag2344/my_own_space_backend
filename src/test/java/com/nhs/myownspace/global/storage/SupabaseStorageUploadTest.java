@@ -51,6 +51,7 @@ class SupabaseStorageUploadTest {
         ReflectionTestUtils.setField(storage, "supabaseUrl", "http://127.0.0.1:" + server.getAddress().getPort());
         ReflectionTestUtils.setField(storage, "serviceRoleKey", "test-key");
         ReflectionTestUtils.setField(storage, "bucket", "test-bucket");
+        ReflectionTestUtils.setField(storage, "expiresIn", 3600);
         storage.init();
 
         byte[] png = new byte[20_000];
