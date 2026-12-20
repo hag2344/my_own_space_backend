@@ -1,0 +1,14 @@
+# 이미지 빌드에 필요한 것만 보낸다 (gradle, src, gradlew, *.gradle)
+.git
+.github
+.gradle
+.idea
+.vscode
+build
+out
+bin
+*.md
+*.log
+.env*
+Dockerfile
+.dockerignore
