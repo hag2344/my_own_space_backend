@@ -1,6 +1,7 @@
 package com.nhs.myownspace.global.storage.service;
 
 import com.nhs.myownspace.global.exception.BadRequestException;
+import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import com.nhs.myownspace.global.storage.model.UploadedFile;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
@@ -8,6 +9,7 @@ import com.nhs.myownspace.global.storage.util.ImageType;
 import com.nhs.myownspace.user.entity.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -15,22 +17,29 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.LocalDateTime;
 import java.util.*;
 
+/**
+ * 업로드한 이미지의 기록(uploaded_file)과 실제 파일 관리.
+ * - 저장소 HTTP 호출은 트랜잭션 밖에서 한다 (기다리는 동안 DB 연결을 붙잡지 않도록)
+ * - 파일 삭제 순서: 트랜잭션 안에서 "미사용"으로 표시 → 커밋 후 파일 삭제 → 기록 삭제
+ *   중간에 실패하면 미사용 기록이 남아 정리 작업(cron)이 다시 지운다
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class UploadManagerService {
 
     private final SupabaseStorageService storageService;
     private final UploadedFileRepository uploadedFileRepository;
+    private final ApplicationEventPublisher events;
 
     public record UploadResult(String path, String url) {}
 
+    /** 글에서 떨어져 나와 지워야 할 파일들 (uploaded_file id) */
+    public record UploadsReleasedEvent(List<Long> fileIds) {}
+
     // 임시 업로드
-    @Transactional
     public UploadResult uploadTemp(Long userId, MultipartFile file, ImageType type, UploadFolder folder) {
         String path = storageService.uploadPrivate(folder, file, type);
-        String url = storageService.createSignedUrl(path);
 
         User userRef = User.builder()
                 .id(userId)
@@ -42,7 +51,15 @@ public class UploadManagerService {
                 .used(false)
                 .build();
 
-        uploadedFileRepository.save(meta);
+        try {
+            uploadedFileRepository.save(meta);
+        } catch (RuntimeException e) {
+            deleteQuietly(path); // 기록 없는 파일은 정리 작업도 찾지 못한다
+            throw e;
+        }
+
+        String url = storageService.createSignedUrls(List.of(path)).get(path);
+        if (url == null) throw ExternalServiceException.failed("이미지 주소 발급에 실패했습니다.", null);
         return new UploadResult(path, url);
     }
 
@@ -125,25 +142,49 @@ public class UploadManagerService {
                         removed
                 );
 
-        files.stream()
+        release(files.stream()
                 .filter(f -> refType.equals(f.getRefType())
                         && Objects.equals(refId, f.getRefId()))
-                .forEach(this::deletePhysicalAndMeta);
+                .toList());
     }
 
-    // 아직 미사용 + 오래된 파일 정리용
-    public List<UploadedFile> findUnusedBefore(LocalDateTime cutoff) {
-        return uploadedFileRepository.findByUsedFalseAndCreatedAtBefore(cutoff);
+    /** 오래된 미사용 파일 정리 (임시 업로드 + 삭제에 실패해 남은 파일). 정리한 개수를 돌려준다 */
+    public int cleanupUnusedBefore(LocalDateTime cutoff) {
+        List<UploadedFile> targets = uploadedFileRepository.findByUsedFalseAndCreatedAtBefore(cutoff);
+        purge(targets);
+        return targets.size();
     }
 
-    // 공통 삭제 처리
-    public void deletePhysicalAndMeta(UploadedFile file) {
+    /** 커밋 후 호출: 미사용으로 표시된 파일을 실제로 삭제 */
+    public void purgeReleased(Collection<Long> fileIds) {
+        purge(uploadedFileRepository.findByIdInAndUsedFalse(fileIds));
+    }
+
+    private void purge(List<UploadedFile> files) {
+        if (files.isEmpty()) return;
+        storageService.delete(files.stream().map(UploadedFile::getPath).toList());
+        uploadedFileRepository.deleteAllByIdInBatch(files.stream().map(UploadedFile::getId).toList());
+    }
+
+    /** 미사용으로 표시하고, 실제 삭제는 커밋된 뒤에 한다 (롤백되면 아무것도 지우지 않음) */
+    private void release(List<UploadedFile> files) {
+        if (files.isEmpty()) return;
+        files.forEach(f -> {
+            f.setUsed(false);
+            f.setRefType(null);
+            f.setRefId(null);
+            f.setUsedAt(null);
+        });
+        uploadedFileRepository.saveAll(files);
+        events.publishEvent(new UploadsReleasedEvent(files.stream().map(UploadedFile::getId).toList()));
+    }
+
+    private void deleteQuietly(String path) {
         try {
-            storageService.delete(file.getPath());
+            storageService.delete(List.of(path));
         } catch (Exception e) {
-            log.warn("[UploadManager] Supabase delete 실패 path={}", file.getPath(), e);
+            log.warn("[UploadManager] 파일 삭제 실패 path={}", path, e);
         }
-        uploadedFileRepository.delete(file);
     }
 
     // 글 삭제 시 이미지 전체 삭제
@@ -157,7 +198,7 @@ public class UploadManagerService {
                         userId
                 );
 
-        files.forEach(this::deletePhysicalAndMeta);
+        release(files);
     }
 
 }

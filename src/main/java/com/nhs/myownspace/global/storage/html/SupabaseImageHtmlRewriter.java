@@ -1,7 +1,5 @@
 package com.nhs.myownspace.global.storage.html;
 
-import com.nhs.myownspace.global.storage.service.StorageService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -12,6 +10,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -23,22 +22,22 @@ import java.util.Set;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class SupabaseImageHtmlRewriter {
-
-    private final StorageService storageService;
 
     /** 저장 시: allowedPaths 에 없는 저장소 이미지를 제거 */
     public String removeUnlistedStorageImages(String html, Collection<String> allowedPaths) {
-        return process(html, allowedPaths, false);
+        return process(html, allowedPaths, Map.of());
     }
 
-    /** 조회 시: allowedPaths 의 저장소 이미지는 새 signed URL 로 교체, 나머지 저장소 이미지는 제거 */
-    public String rewriteImgSrcWithSignedUrl(String html, Collection<String> allowedPaths) {
-        return process(html, allowedPaths, true);
+    /**
+     * 조회 시: allowedPaths 의 저장소 이미지는 새 signed URL(path → URL)로 교체, 나머지 저장소 이미지는 제거.
+     * 서명에 실패해 signedUrls 에 없는 이미지는 원래 주소를 그대로 둔다.
+     */
+    public String rewriteImgSrcWithSignedUrl(String html, Collection<String> allowedPaths, Map<String, String> signedUrls) {
+        return process(html, allowedPaths, signedUrls);
     }
 
-    private String process(String html, Collection<String> allowedPaths, boolean sign) {
+    private String process(String html, Collection<String> allowedPaths, Map<String, String> signedUrls) {
         if (html == null || html.isBlank()) return html;
         Set<String> allowed = allowedPaths == null ? Set.of() : Set.copyOf(allowedPaths);
 
@@ -54,13 +53,8 @@ public class SupabaseImageHtmlRewriter {
                 img.remove();
                 continue;
             }
-            if (sign) {
-                try {
-                    img.attr("src", storageService.createSignedUrl(objectPath));
-                } catch (Exception e) {
-                    log.warn("[SupabaseImageHtmlRewriter] signed url 생성 실패 path={}", objectPath, e);
-                }
-            }
+            String signedUrl = signedUrls.get(objectPath);
+            if (signedUrl != null) img.attr("src", signedUrl);
         }
         return doc.body().html();
     }

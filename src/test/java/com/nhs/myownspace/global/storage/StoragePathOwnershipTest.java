@@ -19,11 +19,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.stream.Collectors;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -62,8 +65,8 @@ class StoragePathOwnershipTest {
         me = auth.createUser("me");
         other = auth.createUser("other");
         myToken = auth.accessCookie(me);
-        given(storageService.createSignedUrl(anyString()))
-                .willAnswer(inv -> SIGN + inv.getArgument(0) + "?token=fresh");
+        given(storageService.createSignedUrls(anyCollection())).willAnswer(inv -> inv.<Collection<String>>getArgument(0).stream()
+                .collect(Collectors.toMap(p -> p, p -> SIGN + p + "?token=fresh")));
     }
 
     private void uploaded(User owner, String path) {
@@ -93,7 +96,7 @@ class StoragePathOwnershipTest {
                         .contentType(MediaType.APPLICATION_JSON).content(bookJson("bookreport/others.png")))
                 .andExpect(status().isBadRequest());
 
-        verify(storageService, never()).createSignedUrl(eq("bookreport/others.png"));
+        verify(storageService, never()).createSignedUrls(argThat(p -> p != null && p.contains("bookreport/others.png")));
     }
 
     @Test
@@ -147,7 +150,7 @@ class StoragePathOwnershipTest {
                 .andExpect(jsonPath("$.data.contentHtml").value(containsString(SIGN + "mymemory/mine.png?token=fresh")))
                 .andExpect(jsonPath("$.data.contentHtml").value(not(containsString("others.png"))));
 
-        verify(storageService, never()).createSignedUrl(eq("mymemory/others.png"));
+        verify(storageService, never()).createSignedUrls(argThat(p -> p != null && p.contains("mymemory/others.png")));
     }
 
     @Test
