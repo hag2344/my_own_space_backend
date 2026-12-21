@@ -1,5 +1,6 @@
 package com.nhs.myownspace.global.storage.controller;
 
+import com.nhs.myownspace.global.security.SecretComparator;
 import com.nhs.myownspace.global.storage.service.UploadManagerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,8 +30,8 @@ public class UploadCleanupCronController {
     public ResponseEntity<String> cleanupUnusedUploads(
             @RequestHeader(name = "X-CRON-TOKEN", required = false) String token
     ) {
-        if (token == null || !token.equals(cleanupToken)) {
-            log.warn("[CronCleanup] invalid token: {}", token);
+        if (!SecretComparator.matches(cleanupToken, token)) {
+            log.warn("[CronCleanup] invalid token");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body("invalid token");
         }
@@ -47,7 +48,7 @@ public class UploadCleanupCronController {
         } catch (Exception e) {
             log.error("[CronCleanup] unexpected failure", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("cron failed: " + e.getMessage());
+                    .body("cron failed");
         }
     }
 }

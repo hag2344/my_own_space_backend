@@ -37,8 +37,6 @@ public class AuthService {
             return AuthResult.fail("카카오 사용자 정보 조회 실패");
         }
 
-        log.info("카카오 사용자 정보 조회 성공 - kakaoId: {}", kakaoInfo.getProviderId());
-
         String providerId = kakaoInfo.getProviderId();
         String nickname = kakaoInfo.getNickname();
         String profileImage = kakaoInfo.getProfileImage();
