@@ -39,8 +39,6 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security'
 
     implementation 'org.springframework.boot:spring-boot-starter-validation'
-    // 서버 상태(/actuator/health)와 배포 버전(/actuator/info) 확인
-    implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
     implementation 'org.jsoup:jsoup:1.17.2'
     // 서명 URL 을 짧게 재사용하기 위한 메모리 캐시 (버전은 Spring Boot 가 관리)

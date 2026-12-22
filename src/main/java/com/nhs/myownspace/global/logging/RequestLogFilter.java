@@ -35,7 +35,7 @@ public class RequestLogFilter extends OncePerRequestFilter {
 
     /** 외부에서 주기적으로 부르는 상태 확인. 실패했을 때만 기록한다 */
     private static final Set<String> HEALTH_CHECKS =
-            Set.of("/api/auth/server/alive", "/actuator/health", "/actuator/info");
+            Set.of("/api/auth/server/alive", "/api/health");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
