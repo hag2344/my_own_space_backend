@@ -4,6 +4,8 @@ import com.nhs.myownspace.global.exception.BadRequestException;
 import com.nhs.myownspace.global.exception.ExternalServiceException;
 import com.nhs.myownspace.global.storage.model.UploadFolder;
 import com.nhs.myownspace.global.storage.model.UploadedFile;
+import com.nhs.myownspace.global.storage.model.UploadedFileRef;
+import com.nhs.myownspace.global.storage.repository.UploadedFileRefRepository;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
 import com.nhs.myownspace.global.storage.util.ImageType;
 import com.nhs.myownspace.user.entity.User;
@@ -22,6 +24,9 @@ import java.util.*;
  * - 저장소 HTTP 호출은 트랜잭션 밖에서 한다 (기다리는 동안 DB 연결을 붙잡지 않도록)
  * - 파일 삭제 순서: 트랜잭션 안에서 "미사용"으로 표시 → 커밋 후 파일 삭제 → 기록 삭제
  *   중간에 실패하면 미사용 기록이 남아 정리 작업(cron)이 다시 지운다
+ * - 이미지 1개를 여러 글이 함께 쓸 수 있다 (uploaded_file_ref). 글에서 떨어져 나가도
+ *   다른 글이 아직 쓰고 있으면 지우지 않고, 마지막 글에서 떨어질 때만 지운다
+ * - used 는 "연결된 글이 하나라도 있는지". ref_type/ref_id 칼럼은 예전 버전 호환용(마지막으로 붙은 글)
  */
 @Slf4j
 @Service
@@ -30,6 +35,7 @@ public class UploadManagerService {
 
     private final SupabaseStorageService storageService;
     private final UploadedFileRepository uploadedFileRepository;
+    private final UploadedFileRefRepository uploadedFileRefRepository;
     private final ApplicationEventPublisher events;
 
     public record UploadResult(String path, String url) {}
@@ -109,14 +115,25 @@ public class UploadManagerService {
                         paths
                 );
 
+        if (files.isEmpty()) return;
+
+        Set<Long> linked = new HashSet<>();
+        uploadedFileRefRepository.findByRefTypeAndRefIdAndFile_IdIn(refType, refId, ids(files))
+                .forEach(r -> linked.add(r.getFile().getId()));
+
         LocalDateTime now = LocalDateTime.now();
+        List<UploadedFileRef> newRefs = new ArrayList<>();
         files.forEach(f -> {
+            if (!linked.contains(f.getId())) {
+                newRefs.add(UploadedFileRef.builder().file(f).refType(refType).refId(refId).build());
+            }
+            if (!f.isUsed()) f.setUsedAt(now);
             f.setUsed(true);
             f.setRefType(refType);
             f.setRefId(refId);
-            f.setUsedAt(now);
         });
 
+        uploadedFileRefRepository.saveAll(newRefs);
         uploadedFileRepository.saveAll(files);
     }
 
@@ -142,10 +159,9 @@ public class UploadManagerService {
                         removed
                 );
 
-        release(files.stream()
-                .filter(f -> refType.equals(f.getRefType())
-                        && Objects.equals(refId, f.getRefId()))
-                .toList());
+        if (files.isEmpty()) return;
+
+        detach(uploadedFileRefRepository.findByRefTypeAndRefIdAndFile_IdIn(refType, refId, ids(files)));
     }
 
     /** 오래된 미사용 파일 정리 (임시 업로드 + 삭제에 실패해 남은 파일). 정리한 개수를 돌려준다 */
@@ -191,14 +207,23 @@ public class UploadManagerService {
     @Transactional
     public void deleteByRef(Long userId, String refType, Long refId) {
 
-        List<UploadedFile> files =
-                uploadedFileRepository.findByRefTypeAndRefIdAndUser_Id(
-                        refType,
-                        refId,
-                        userId
-                );
+        detach(uploadedFileRefRepository.findByRefTypeAndRefIdAndFile_User_Id(refType, refId, userId));
+    }
 
-        release(files);
+    /** 글과 이미지의 연결을 끊고, 더 이상 아무 글도 쓰지 않는 이미지만 지울 대상으로 돌린다 */
+    private void detach(List<UploadedFileRef> refs) {
+        if (refs.isEmpty()) return;
+
+        Map<Long, UploadedFile> files = new LinkedHashMap<>();
+        refs.forEach(r -> files.putIfAbsent(r.getFile().getId(), r.getFile()));
+        uploadedFileRefRepository.deleteAllInBatch(refs);
+
+        Set<Long> stillUsed = uploadedFileRefRepository.findReferencedFileIds(files.keySet());
+        release(files.values().stream().filter(f -> !stillUsed.contains(f.getId())).toList());
+    }
+
+    private static List<Long> ids(Collection<UploadedFile> files) {
+        return files.stream().map(UploadedFile::getId).toList();
     }
 
 }

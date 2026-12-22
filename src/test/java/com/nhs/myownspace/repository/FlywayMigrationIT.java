@@ -23,7 +23,7 @@ class FlywayMigrationIT extends IntegrationTestSupport {
 
     private static final List<String> APP_TABLES = List.of(
             "user_info", "user_oauth", "schedule", "diary", "my_memory", "book_report", "uploaded_file",
-            "refresh_token"
+            "refresh_token", "uploaded_file_ref"
     );
 
     @Autowired Flyway flyway;
