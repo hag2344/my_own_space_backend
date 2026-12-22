@@ -45,6 +45,9 @@ public class SecurityConfig {
                                 "/api/auth/**",
                                 "/api/oauth/**",
                                 "/api/cron/**",
+                                // 서버 상태와 배포된 커밋만 공개 (나머지 관리 주소는 열지 않음)
+                                "/actuator/health",
+                                "/actuator/info",
                                 "/error"
                         ).permitAll()
                         // 나머지는 인증 필요
