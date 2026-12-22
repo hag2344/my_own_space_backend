@@ -3,6 +3,8 @@ package com.nhs.myownspace.global.storage;
 import com.nhs.myownspace.bookreport.entity.BookReport;
 import com.nhs.myownspace.bookreport.repository.BookReportRepository;
 import com.nhs.myownspace.global.storage.model.UploadedFile;
+import com.nhs.myownspace.global.storage.model.UploadedFileRef;
+import com.nhs.myownspace.global.storage.repository.UploadedFileRefRepository;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
 import com.nhs.myownspace.mymemory.entity.MyMemory;
 import com.nhs.myownspace.mymemory.repository.MyMemoryRepository;
@@ -71,6 +73,7 @@ class StorageCallEfficiencyTest {
     @Autowired TestAuth auth;
     @Autowired UserRepository userRepository;
     @Autowired UploadedFileRepository uploadedFileRepository;
+    @Autowired UploadedFileRefRepository uploadedFileRefRepository;
     @Autowired MyMemoryRepository myMemoryRepository;
     @Autowired BookReportRepository bookReportRepository;
     @Autowired MyMemoryService myMemoryService;
@@ -91,6 +94,7 @@ class StorageCallEfficiencyTest {
     @AfterEach
     void cleanUp() {
         SUPABASE.reset();
+        jdbc.update("delete from uploaded_file_ref where file_id in (select id from uploaded_file where user_id = ?)", me.getId());
         jdbc.update("delete from uploaded_file where user_id = ?", me.getId());
         jdbc.update("delete from my_memory where user_id = ?", me.getId());
         jdbc.update("delete from book_report where user_id = ?", me.getId());
@@ -104,8 +108,9 @@ class StorageCallEfficiencyTest {
     private MyMemory memory(String path) {
         MyMemory m = myMemoryRepository.save(MyMemory.builder().user(me).title("t").contentHtml("<p>x</p>")
                 .imagePathsJson("[\"" + path + "\"]").build());
-        uploadedFileRepository.save(UploadedFile.builder().user(me).path(path).used(true)
+        UploadedFile f = uploadedFileRepository.save(UploadedFile.builder().user(me).path(path).used(true)
                 .refType("MYMEMORY").refId(m.getId()).build());
+        uploadedFileRefRepository.save(UploadedFileRef.builder().file(f).refType("MYMEMORY").refId(m.getId()).build());
         return m;
     }
 
