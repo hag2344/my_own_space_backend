@@ -6,14 +6,18 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.client.MockServerRestTemplateCustomizer;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import com.nhs.myownspace.global.exception.ExternalServiceException;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.util.LinkedMultiValueMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -24,6 +28,8 @@ class KakaoServiceTest {
 
     private static final String TOKEN_URL = "https://kauth.kakao.com/oauth/token";
     private static final String USER_URL = "https://kapi.kakao.com/v2/user/me";
+
+    private static final String UNLINK_URL = "https://kapi.kakao.com/v1/user/unlink";
 
     private final MockServerRestTemplateCustomizer customizer = new MockServerRestTemplateCustomizer();
     private final KakaoService service =
@@ -91,5 +97,27 @@ class KakaoServiceTest {
         assertThat(service.getUserInfoFromCode("secret-code")).isNull();
 
         assertThat(output.getAll()).doesNotContain("secret-token", "secret-code").contains("401");
+    }
+
+    @Test
+    void 사용자_토큰으로_카카오_연결을_끊는다() {
+        kakao.expect(requestTo(UNLINK_URL)).andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer kakao-token"))
+                .andRespond(withSuccess("{\"id\":42}", MediaType.APPLICATION_JSON));
+
+        service.unlink("kakao-token");
+
+        kakao.verify();
+    }
+
+    @Test
+    void 연결_끊기에_실패하면_알리고_토큰은_로그에_남기지_않는다(CapturedOutput output) {
+        kakao.expect(requestTo(UNLINK_URL)).andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"msg\":\"bad token secret-token\",\"code\":-401}"));
+
+        assertThatThrownBy(() -> service.unlink("secret-token"))
+                .isInstanceOf(ExternalServiceException.class).hasNoCause();
+        assertThat(output.getAll()).doesNotContain("secret-token").contains("401");
     }
 }

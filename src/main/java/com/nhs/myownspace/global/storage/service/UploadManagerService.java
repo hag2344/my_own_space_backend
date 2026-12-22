@@ -210,6 +210,17 @@ public class UploadManagerService {
         detach(uploadedFileRefRepository.findByRefTypeAndRefIdAndFile_User_Id(refType, refId, userId));
     }
 
+    /** 탈퇴: 임시 업로드까지 모두 주인을 비우고, 커밋된 뒤에 파일을 지운다 */
+    @Transactional
+    public void releaseAllOfUser(Long userId) {
+        List<Long> fileIds = uploadedFileRepository.findIdsByUserId(userId);
+        if (fileIds.isEmpty()) return;
+
+        uploadedFileRefRepository.deleteAllByUserId(userId);
+        uploadedFileRepository.disownAllByUserId(userId);
+        events.publishEvent(new UploadsReleasedEvent(fileIds));
+    }
+
     /** 글과 이미지의 연결을 끊고, 더 이상 아무 글도 쓰지 않는 이미지만 지울 대상으로 돌린다 */
     private void detach(List<UploadedFileRef> refs) {
         if (refs.isEmpty()) return;

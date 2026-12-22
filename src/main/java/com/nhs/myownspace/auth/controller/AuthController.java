@@ -1,9 +1,14 @@
 package com.nhs.myownspace.auth.controller;
 
 import com.nhs.myownspace.auth.dto.AuthResult;
+import com.nhs.myownspace.auth.dto.LoginUser;
+import com.nhs.myownspace.auth.dto.WithdrawalRequestDto;
 import com.nhs.myownspace.auth.service.AuthService;
 import com.nhs.myownspace.auth.service.JwtService;
 import com.nhs.myownspace.auth.service.RefreshTokenService;
+import com.nhs.myownspace.auth.service.WithdrawalService;
+import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.nhs.myownspace.global.dto.ApiResponse;
 import com.nhs.myownspace.global.exception.BadRequestException;
 import com.nhs.myownspace.global.security.SecretComparator;
@@ -29,7 +34,11 @@ public class AuthController {
     private static final String STATE_COOKIE = "oauth_state";
     private static final String STATE_COOKIE_PATH = "/api/auth/kakao";
 
+    /** 탈퇴 화면에서 시작한 state 의 머리말. 일반 로그인용 state 로는 탈퇴할 수 없다 */
+    private static final String WITHDRAW_STATE_PREFIX = "withdraw.";
+
     private final AuthService authService;
+    private final WithdrawalService withdrawalService;
 
     /**
      * Kakao 로그인 시 Access, Refresh Token 발급 + 최초 로그인 시 자동 회원가입.
@@ -91,12 +100,36 @@ public class AuthController {
 
         authService.logout(refreshToken);
 
+        return withoutTokenCookies()
+                .body(ApiResponse.ok(null, "logout success"));
+    }
+
+    /**
+     * 회원 탈퇴. 카카오에 다시 로그인해 받은 code 로 본인인지 확인한 뒤 모든 데이터를 지운다.
+     * (oauth_state 쿠키가 전송되는 경로여야 하므로 /kakao 아래에 둔다)
+     */
+    @PostMapping("/kakao/withdraw")
+    public ResponseEntity<?> withdraw(@AuthenticationPrincipal LoginUser user,
+                                      @Valid @RequestBody WithdrawalRequestDto request,
+                                      @CookieValue(value = STATE_COOKIE, required = false) String expectedState) {
+        if (!SecretComparator.matches(expectedState, request.state())
+                || !request.state().startsWith(WITHDRAW_STATE_PREFIX)) {
+            throw new BadRequestException("탈퇴 요청을 확인할 수 없습니다. 탈퇴 화면에서 다시 시작해 주세요.");
+        }
+
+        withdrawalService.withdraw(user.userId(), request.code());
+
+        return withoutTokenCookies()
+                .header(HttpHeaders.SET_COOKIE, cookie(STATE_COOKIE, "", STATE_COOKIE_PATH, Duration.ZERO).toString())
+                .body(ApiResponse.ok(null, "withdrawn"));
+    }
+
+    private static ResponseEntity.BodyBuilder withoutTokenCookies() {
         return ResponseEntity.ok()
                 .headers(h -> {
                     h.add(HttpHeaders.SET_COOKIE, cookie(ACCESS_COOKIE, "", Duration.ZERO).toString());
                     h.add(HttpHeaders.SET_COOKIE, cookie(REFRESH_COOKIE, "", Duration.ZERO).toString());
-                })
-                .body(ApiResponse.ok(null, "logout success"));
+                });
     }
 
     private static ResponseEntity.BodyBuilder withTokenCookies(String accessToken, String refreshToken) {
