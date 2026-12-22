@@ -40,6 +40,8 @@ public class SecurityConfig {
                 // WebConfig의 CORS 설정을 Security에서도 활성화
                 .cors(cors -> {})
                 .authorizeHttpRequests(auth -> auth
+                        // 탈퇴는 /api/auth/** 아래에 있지만 로그인이 필요하다 (먼저 적은 규칙이 적용됨)
+                        .requestMatchers("/api/auth/kakao/withdraw").authenticated()
                         // 인증 없이 접근 가능한 경로
                         .requestMatchers(
                                 "/api/auth/**",

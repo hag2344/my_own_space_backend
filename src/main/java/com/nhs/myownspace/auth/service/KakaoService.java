@@ -16,6 +16,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import com.nhs.myownspace.global.util.UrlUtil;
 import com.nhs.myownspace.auth.dto.KakaoUserInfoDto;
+import com.nhs.myownspace.global.exception.ExternalServiceException;
 
 @Slf4j
 @Service
@@ -41,21 +42,56 @@ public class KakaoService {
         this.CORS_ALLOWED_ORIGIN = cors_allowed_origin;
     }
 
+    /** 방금 카카오에 로그인한 사용자와 그 토큰. 토큰은 저장하지 않고 로그에도 남기지 않는다 */
+    public record Session(String accessToken, KakaoUserInfoDto user) {
+        @Override
+        public String toString() {
+            return "Session[user=" + user.getProviderId() + "]";
+        }
+    }
+
     /**
      * 인가 코드로 카카오 사용자 정보 조회
      */
     public KakaoUserInfoDto getUserInfoFromCode(String code){
+        Session session = openSession(code);
+        return session == null ? null : session.user();
+    }
+
+    /**
+     * 인가 코드로 토큰과 사용자 정보를 함께 가져온다. 실패하면 null
+     */
+    public Session openSession(String code){
         try {
             String accessToken = getAccessToken(code);
             if(accessToken == null || accessToken.isEmpty()){
                 return null;
             }
 
-            return getUserProfile(accessToken);
+            KakaoUserInfoDto user = getUserProfile(accessToken);
+            return user == null ? null : new Session(accessToken, user);
 
         } catch (Exception e){
             log.error("카카오 사용자 정보 조회 중 오류 발생", e);
             return null;
+        }
+    }
+
+    /**
+     * 카카오와 이 앱의 연결을 끊는다 (동의 철회 + 카카오 토큰 폐기). 실패하면 ExternalServiceException
+     */
+    public void unlink(String accessToken){
+        String message = "카카오 연결을 끊지 못했습니다. 탈퇴하지 않았으니 잠시 후 다시 시도해 주세요.";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(accessToken);
+        try {
+            restTemplate.postForEntity("https://kapi.kakao.com/v1/user/unlink", new HttpEntity<>(headers), Void.class);
+        } catch (RestClientResponseException e) {
+            logErrorResponse("연결 끊기", e);
+            // 예외에 카카오 응답 본문이 들어 있으므로 원인으로 넘기지 않는다
+            throw ExternalServiceException.failed(message, null);
+        } catch (RestClientException e) {
+            throw ExternalServiceException.failed(message, e);
         }
     }
 
