@@ -45,6 +45,7 @@ public class SecurityConfig {
                                 "/api/auth/**",
                                 "/api/oauth/**",
                                 "/api/cron/**",
+                                "/api/health",
                                 "/error"
                         ).permitAll()
                         // 나머지는 인증 필요

@@ -135,6 +135,7 @@ public class AuthController {
      *  render 무료 클라우드 서버는 15분동안 요청 없으면 수면상태
      *  현재 cron으로 12분마다 요청 보내어 수면상태 방지 중
      *  cron 사이트 (cron-job.org)
+     *  DB 상태와 배포된 버전은 /api/health
      */
     @GetMapping("/server/alive")
     public ResponseEntity<?> keepAlive() {
