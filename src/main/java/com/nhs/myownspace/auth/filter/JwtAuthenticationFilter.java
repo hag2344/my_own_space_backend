@@ -1,11 +1,13 @@
 package com.nhs.myownspace.auth.filter;
 
 import com.nhs.myownspace.auth.service.JwtService;
+import com.nhs.myownspace.global.logging.RequestLogFilter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.MDC;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -58,6 +60,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter{
 
                     // SecurityContext에 저장
                     SecurityContextHolder.getContext().setAuthentication(auth);
+                    // 이 요청의 로그에 사용자 번호를 함께 남긴다 (요청이 끝나면 RequestLogFilter 가 비움)
+                    MDC.put(RequestLogFilter.USER_ID, userId);
                     log.debug("JWT 인증 성공: userId: {}", userId);
                 }else{
                     log.warn("JWT claim 누락 - userId == null");
