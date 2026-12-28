@@ -2,6 +2,7 @@ package com.nhs.myownspace.global.storage.controller;
 
 import com.nhs.myownspace.global.security.SecretComparator;
 import com.nhs.myownspace.global.storage.service.UploadManagerService;
+import com.nhs.myownspace.user.service.OrphanCleaner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,12 +19,13 @@ import java.time.LocalDateTime;
 public class UploadCleanupCronController {
 
     private final UploadManagerService uploadManagerService;
+    private final OrphanCleaner orphanCleaner;
 
     @Value("${cron.cleanup-token}")
     private String cleanupToken;
 
     /**
-     * 이틀 이상 지난 used=false 이미지 정리
+     * 주인 없는 데이터 정리 + 이틀 이상 지난 used=false 이미지 정리
      * cron-job.org 에서 이 URL을 주기적으로 호출
      */
     @PostMapping("/cleanup-unused-uploads")
@@ -40,6 +42,7 @@ public class UploadCleanupCronController {
             LocalDateTime cutoff = LocalDateTime.now().minusDays(2);
             log.info("[CronCleanup] start cutoff={}", cutoff);
 
+            orphanCleaner.clean(); // 주인 없는 이미지는 바로 아래에서 파일까지 지워진다
             int total = uploadManagerService.cleanupUnusedBefore(cutoff);
 
             log.info("[CronCleanup] done deleted={}", total);

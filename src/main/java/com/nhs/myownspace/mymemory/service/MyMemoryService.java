@@ -11,6 +11,7 @@ import com.nhs.myownspace.mymemory.dto.MyMemoryRequestDto;
 import com.nhs.myownspace.mymemory.dto.MyMemoryResponseDto;
 import com.nhs.myownspace.mymemory.entity.MyMemory;
 import com.nhs.myownspace.mymemory.repository.MyMemoryRepository;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -44,6 +45,7 @@ public class MyMemoryService {
     private final SupabaseImageHtmlRewriter supabaseImageHtmlRewriter;
     private final ThumbnailUrlResolver thumbnailUrlResolver;
     private final HtmlSanitizer htmlSanitizer;
+    private final MemberGuard memberGuard;
     private final TransactionTemplate tx;
 
     /** 내 추억 목록 (제목/내용 검색) */
@@ -78,6 +80,7 @@ public class MyMemoryService {
     /** 내 추억 생성 */
     public MyMemoryResponseDto create(Long userId, MyMemoryRequestDto req) {
         MyMemory saved = tx.execute(status -> {
+            memberGuard.requireMember(userId);
             cleanRequest(userId, req, List.of());
             MyMemory created = myMemoryRepository.save(MyMemoryMapper.createEntity(req, userId));
 
@@ -92,6 +95,7 @@ public class MyMemoryService {
     /** 내 추억 수정 */
     public MyMemoryResponseDto update(Long userId, Long id, MyMemoryRequestDto req) {
         MyMemory updated = tx.execute(status -> {
+            memberGuard.requireMember(userId); // 이미지 기록도 함께 바뀐다
             MyMemory myMemory = findMine(userId, id);
             List<String> oldPaths = MyMemoryMapper.fromJson(myMemory.getImagePathsJson());
             cleanRequest(userId, req, oldPaths);
@@ -110,6 +114,7 @@ public class MyMemoryService {
     /** 내 추억 삭제 (매핑된 이미지 포함) */
     @Transactional
     public void delete(Long userId, Long id) {
+        memberGuard.requireMember(userId);
         MyMemory myMemory = findMine(userId, id);
 
         uploadManagerService.deleteByRef(userId, REF_TYPE, myMemory.getId());

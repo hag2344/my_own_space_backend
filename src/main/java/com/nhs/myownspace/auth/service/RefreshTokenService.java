@@ -5,6 +5,7 @@ import com.nhs.myownspace.auth.repository.RefreshTokenRepository;
 import com.nhs.myownspace.global.exception.UnauthorizedException;
 import com.nhs.myownspace.user.entity.User;
 import com.nhs.myownspace.user.repository.UserRepository;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,7 @@ public class RefreshTokenService {
     private final JwtService jwtService;
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserRepository userRepository;
+    private final MemberGuard memberGuard;
     private final Clock clock;
 
     public record TokenPair(String accessToken, String refreshToken) {}
@@ -38,6 +40,7 @@ public class RefreshTokenService {
     /** 로그인 성공 시: access + refresh 발급 */
     @Transactional
     public TokenPair issue(Long userId) {
+        memberGuard.requireMember(userId);
         Instant now = clock.instant();
         refreshTokenRepository.deleteExpiredByUserId(userId, now);
 
@@ -70,6 +73,7 @@ public class RefreshTokenService {
             throw new UnauthorizedException("invalid or expired refresh token");
         }
 
+        memberGuard.requireMember(userId); // 토큰보다 회원을 먼저 잠근다 (탈퇴와 같은 순서)
         Instant now = clock.instant();
         if (stored.isRevoked() || refreshTokenRepository.revokeIfActive(stored.getId(), now) == 0) {
             int revoked = refreshTokenRepository.revokeAllByUserId(userId, now);

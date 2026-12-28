@@ -9,6 +9,7 @@ import com.nhs.myownspace.global.exception.NotFoundException;
 import com.nhs.myownspace.global.storage.media.ThumbnailUrlResolver;
 import com.nhs.myownspace.global.storage.service.UploadManagerService;
 import com.nhs.myownspace.global.util.PageRequests;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -39,6 +40,7 @@ public class BookReportService {
     private final BookReportRepository bookReportRepository;
     private final UploadManagerService uploadManagerService;
     private final ThumbnailUrlResolver thumbnailUrlResolver;
+    private final MemberGuard memberGuard;
     private final TransactionTemplate tx;
 
     /** 내 독서 기록 목록 (도서명 검색) */
@@ -64,6 +66,7 @@ public class BookReportService {
     /** 독서 기록 생성 */
     public BookReportResponseDto create(Long userId, BookReportRequestDto req) {
         BookReport saved = tx.execute(status -> {
+            memberGuard.requireMember(userId);
             requireOwnedCover(userId, req.getImagePath(), null);
             BookReport created = bookReportRepository.save(BookReportMapper.createEntity(req, userId));
             uploadManagerService.markUsed(userId, REF_TYPE, created.getId(), req.getImagePath());
@@ -76,6 +79,7 @@ public class BookReportService {
     /** 독서 기록 수정 */
     public BookReportResponseDto update(Long userId, Long id, BookReportRequestDto req) {
         BookReport updated = tx.execute(status -> {
+            memberGuard.requireMember(userId); // 표지 기록도 함께 바뀐다
             BookReport bookReport = findMine(userId, id);
             String oldPath = bookReport.getImagePath();
             requireOwnedCover(userId, req.getImagePath(), oldPath);
@@ -99,6 +103,7 @@ public class BookReportService {
     /** 독서 기록 삭제 */
     @Transactional
     public void delete(Long userId, Long id) {
+        memberGuard.requireMember(userId);
         BookReport bookReport = findMine(userId, id);
 
         uploadManagerService.deleteByRef(userId, REF_TYPE, bookReport.getId());

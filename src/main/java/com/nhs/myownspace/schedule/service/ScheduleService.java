@@ -7,6 +7,7 @@ import com.nhs.myownspace.schedule.dto.ScheduleRequestDto;
 import com.nhs.myownspace.schedule.dto.ScheduleResponseDto;
 import com.nhs.myownspace.schedule.entity.Schedule;
 import com.nhs.myownspace.schedule.repository.ScheduleRepository;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,7 @@ import java.util.List;
 public class ScheduleService {
 
     private final ScheduleRepository scheduleRepository;
+    private final MemberGuard memberGuard;
 
     /** 내 일정 전체 조회 */
     public List<ScheduleResponseDto> getMySchedules(Long userId) {
@@ -49,6 +51,7 @@ public class ScheduleService {
     /** 일정 생성 */
     @Transactional
     public ScheduleResponseDto create(Long userId, ScheduleRequestDto req) {
+        memberGuard.requireMember(userId);
         Schedule schedule = ScheduleMapper.createEntity(req, userId);
         requireValidPeriod(schedule);
         return ScheduleMapper.responseDto(scheduleRepository.save(schedule));

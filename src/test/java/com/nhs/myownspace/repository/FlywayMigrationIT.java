@@ -37,6 +37,15 @@ class FlywayMigrationIT extends IntegrationTestSupport {
         assertThat(info.applied()).allSatisfy(m -> assertThat(m.getState().isFailed()).isFalse());
     }
 
+    /** 정합성은 코드가 지킨다 (MemberGuard, AccountDeleter, OrphanCleaner) */
+    @Test
+    void 외래_키를_두지_않는다() {
+        assertThat(jdbc.queryForList("""
+                select conname from pg_constraint
+                where contype = 'f' and connamespace = 'public'::regnamespace
+                """, String.class)).isEmpty();
+    }
+
     @Test
     void 앱_테이블과_마이그레이션_기록_테이블에는_RLS가_켜져_있다() {
         List<String> rlsOff = jdbc.queryForList("""
