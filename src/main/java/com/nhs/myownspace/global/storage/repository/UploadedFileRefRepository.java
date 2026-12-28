@@ -23,6 +23,11 @@ public interface UploadedFileRefRepository extends JpaRepository<UploadedFileRef
     @Query("delete from UploadedFileRef r where r.file.id in (select f.id from UploadedFile f where f.user.id = :userId)")
     void deleteAllByUserId(@Param("userId") Long userId);
 
+    // 파일 기록을 지울 때 남은 연결도 함께
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from UploadedFileRef r where r.file.id in :fileIds")
+    void deleteAllByFileIds(@Param("fileIds") Collection<Long> fileIds);
+
     // 주어진 파일 중 아직 어떤 글이든 쓰고 있는 파일
     @Query("select distinct r.file.id from UploadedFileRef r where r.file.id in :fileIds")
     Set<Long> findReferencedFileIds(@Param("fileIds") Collection<Long> fileIds);

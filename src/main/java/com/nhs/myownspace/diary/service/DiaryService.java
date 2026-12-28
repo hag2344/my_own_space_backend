@@ -7,6 +7,7 @@ import com.nhs.myownspace.diary.entity.Diary;
 import com.nhs.myownspace.diary.repository.DiaryRepository;
 import com.nhs.myownspace.global.exception.NotFoundException;
 import com.nhs.myownspace.global.util.PageRequests;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -28,6 +29,7 @@ public class DiaryService {
     );
 
     private final DiaryRepository diaryRepository;
+    private final MemberGuard memberGuard;
 
     /** 내 일기 목록 (제목 검색) */
     public Page<DiaryResponseDto> getMyDiaries(Long userId, int page, int size, String q) {
@@ -49,6 +51,7 @@ public class DiaryService {
     /** 일기 생성 */
     @Transactional
     public DiaryResponseDto create(Long userId, DiaryRequestDto req) {
+        memberGuard.requireMember(userId);
         Diary saved = diaryRepository.save(DiaryMapper.createEntity(req, userId));
         return DiaryMapper.responseDto(saved);
     }
