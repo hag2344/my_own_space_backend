@@ -1,11 +1,13 @@
 package com.nhs.myownspace.user.service;
 
 import com.nhs.myownspace.global.exception.BadRequestException;
+import com.nhs.myownspace.global.exception.ServiceBusyException;
 import com.nhs.myownspace.global.exception.UnauthorizedException;
 import com.nhs.myownspace.user.entity.User;
 import com.nhs.myownspace.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,10 +32,16 @@ public class MemberGuard {
 
     private static final int DEMO_MAX_ITEMS = 20;
     private static final int DEMO_MAX_TEXT = 10_000;
+    private static final int DEMO_MAX_PHOTOS = 3;
+    private static final int DEMO_MAX_PHOTO_MB = 5;
 
     private final UserRepository userRepository;
     private final EntityManager em;
     private final Clock clock;
+
+    /** 테스트 계정 전체가 함께 쓰는 사진 수. 5MB x 40장 = 200MB (무료 저장소 1GB) */
+    @Value("${demo.max-photos:40}")
+    private int demoMaxPhotosInTotal;
 
     /**
      * 없는 회원이거나 기간이 지난 테스트 계정이면 401. 있으면 트랜잭션이 끝날 때까지 탈퇴가 시작되지 못하게 회원 행을 공유 잠금한다.
@@ -67,12 +75,26 @@ public class MemberGuard {
         if (requireMember(userId).isDemo()) requireShortForDemo(texts);
     }
 
-    /** 사진을 저장소에 올리기 전 */
+    /** 사진을 저장소에 올리기 전과 기록하기 전. bytes: 사진 크기 */
     @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = UnauthorizedException.class)
-    public void requireCanUpload(Long userId) {
-        if (requireMember(userId).isDemo()) {
-            throw new BadRequestException("테스트 계정으로는 사진을 올릴 수 없습니다.");
+    public User requireCanUpload(Long userId, long bytes) {
+        User user = requireMember(userId);
+        if (!user.isDemo()) return user;
+
+        if (bytes > DEMO_MAX_PHOTO_MB * 1024L * 1024L) {
+            throw new BadRequestException("테스트 계정은 한 장에 " + DEMO_MAX_PHOTO_MB + "MB까지 올릴 수 있습니다.");
         }
+        long mine = em.createQuery("select count(f) from UploadedFile f where f.user.id = :id", Long.class)
+                .setParameter("id", userId).getSingleResult();
+        if (mine >= DEMO_MAX_PHOTOS) {
+            throw new BadRequestException("테스트 계정은 사진을 " + DEMO_MAX_PHOTOS + "장까지 올릴 수 있습니다. (저장하지 않은 사진도 셉니다)");
+        }
+        long total = em.createQuery("select count(f) from UploadedFile f where f.user.demoExpiresAt is not null", Long.class)
+                .getSingleResult();
+        if (total >= demoMaxPhotosInTotal) {
+            throw new ServiceBusyException("지금 테스트 계정으로 올린 사진이 많습니다. 잠시 뒤에 다시 시도해 주세요.");
+        }
+        return user;
     }
 
     private static void requireShortForDemo(String... texts) {

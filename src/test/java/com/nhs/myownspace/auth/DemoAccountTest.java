@@ -25,13 +25,20 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.List;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -46,7 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@TestPropertySource(properties = "demo.max-accounts=3")
+@TestPropertySource(properties = {"demo.max-accounts=3", "demo.max-photos=5"})
 @Import(TestAuth.class)
 class DemoAccountTest {
 
@@ -76,6 +83,20 @@ class DemoAccountTest {
     private ResultActions writeDiary(Cookie token, String title, String content) throws Exception {
         return mvc.perform(post("/api/diary").cookie(token).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"" + title + "\",\"content\":\"" + content + "\",\"todayDate\":\"2026-12-22\"}"));
+    }
+
+    private void storageWorks() {
+        when(storage.uploadPrivate(any(), any(), any())).thenAnswer(i -> "mymemory/" + UUID.randomUUID() + ".png");
+        when(storage.createSignedUrls(any())).thenAnswer(i -> {
+            Map<String, String> urls = new HashMap<>();
+            for (Object p : (Collection<?>) i.getArgument(0)) urls.put((String) p, "https://signed.test/" + p);
+            return urls;
+        });
+    }
+
+    private ResultActions upload(Cookie token, byte[] bytes) throws Exception {
+        return mvc.perform(multipart("/api/uploads/image").file(new MockMultipartFile("file", "a.png", "image/png", bytes))
+                .param("folder", "MYMEMORY").cookie(token));
     }
 
     private ResultActions searchDiary(Cookie token, String q) throws Exception {
@@ -189,7 +210,7 @@ class DemoAccountTest {
     }
 
     @Test
-    void 테스트_계정은_글_개수와_길이가_제한되고_사진을_올릴_수_없다() throws Exception {
+    void 테스트_계정은_글_개수와_길이가_제한된다() throws Exception {
         Cookie token = demoLogin().getCookie("token");
         long id = demoIds().get(0);
 
@@ -204,12 +225,101 @@ class DemoAccountTest {
         for (int i = 0; i < left; i++) writeDiary(token, "t", "c").andExpect(status().isOk());
         writeDiary(token, "t", "c").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("20개")));
+    }
 
-        mvc.perform(multipart("/api/uploads/image").file(new MockMultipartFile("file", "a.png", "image/png", PNG))
-                        .param("folder", "MYMEMORY").cookie(token))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(containsString("사진")));
+    @Test
+    void 사진은_한_사람이_세_장까지_올릴_수_있다() throws Exception {
+        storageWorks();
+        Cookie token = demoLogin().getCookie("token");
+
+        for (int i = 0; i < 3; i++) upload(token, PNG).andExpect(status().isOk());
+        upload(token, PNG).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("3장")));
+        verify(storage, times(3)).uploadPrivate(any(), any(), any());
+    }
+
+    @Test
+    void 사진_한_장은_5MB_까지다() throws Exception {
+        storageWorks();
+        Cookie token = demoLogin().getCookie("token");
+
+        upload(token, Arrays.copyOf(PNG, 5 * 1024 * 1024 + 1)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("5MB")));
         verify(storage, never()).uploadPrivate(any(), any(), any());
+        upload(token, Arrays.copyOf(PNG, 5 * 1024 * 1024)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 테스트_계정_전체의_사진_수도_제한하고_일반_회원은_상관없다() throws Exception {
+        storageWorks();
+        Cookie a = demoLogin().getCookie("token");
+        Cookie b = demoLogin().getCookie("token");
+        for (int i = 0; i < 3; i++) upload(a, PNG).andExpect(status().isOk());
+        for (int i = 0; i < 2; i++) upload(b, PNG).andExpect(status().isOk());
+
+        upload(b, PNG).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(containsString("잠시 뒤")));
+
+        User member = auth.createUser("member");
+        for (int i = 0; i < 4; i++) upload(auth.accessCookie(member), PNG).andExpect(status().isOk());
+        accountDeleter.delete(member.getId());
+    }
+
+    @Test
+    void 동시에_올려도_세_장을_넘지_않고_넘친_파일은_저장소에서_지운다() throws Exception {
+        storageWorks();
+        Cookie token = demoLogin().getCookie("token");
+        // 모두 "0장"일 때 사전 확인을 통과하도록 저장소 단계에서 서로 기다린다
+        CyclicBarrier together = new CyclicBarrier(5);
+        when(storage.uploadPrivate(any(), any(), any())).thenAnswer(i -> {
+            together.await(10, TimeUnit.SECONDS);
+            return "mymemory/" + UUID.randomUUID() + ".png";
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(5);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                results.add(pool.submit(() -> upload(token, PNG).andReturn().getResponse().getStatus()));
+            }
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> r : results) statuses.add(r.get(20, TimeUnit.SECONDS));
+            assertThat(statuses).containsExactlyInAnyOrder(200, 200, 200, 400, 400);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from uploaded_file where user_id = ?", Integer.class, demoIds().get(0)))
+                .isEqualTo(3);
+        verify(storage, times(2)).delete(any());
+    }
+
+    @Test
+    void 예시_글에는_사이트에_있는_그림이_붙어_있고_저장소에_묻지_않는다() throws Exception {
+        Cookie token = demoLogin().getCookie("token");
+
+        mvc.perform(get("/api/home/summary").cookie(token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.latestMemories[*].thumbnailUrl", everyItem(startsWith("/samples/"))))
+                .andExpect(jsonPath("$.data.latestMemories.length()").value(2))
+                .andExpect(jsonPath("$.data.latestBookReports[*].thumbnailUrl", everyItem(startsWith("/samples/"))))
+                .andExpect(jsonPath("$.data.latestBookReports.length()").value(2));
+        verify(storage, never()).createSignedUrls(any());
+    }
+
+    @Test
+    void 예시_추억을_고쳐도_그림이_남고_지울_수도_있다() throws Exception {
+        Cookie token = demoLogin().getCookie("token");
+        long id = jdbc.queryForObject("select min(id) from my_memory where user_id = ?", Long.class, demoIds().get(0));
+        String detail = mvc.perform(get("/api/mymemory/" + id).cookie(token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contentHtml").value(containsString("<img src=\"/samples/")))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String path = JsonPath.read(detail, "$.data.thumbnailUrl");
+
+        String body = "{\"title\":\"고침\",\"contentHtml\":\"<p>새 글</p><img src='" + path + "'>\",\"imagePaths\":[\"" + path + "\"]}";
+        mvc.perform(put("/api/mymemory/" + id).cookie(token).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.thumbnailUrl").value(path))
+                .andExpect(jsonPath("$.data.contentHtml").value(containsString(path)));
+        mvc.perform(delete("/api/mymemory/" + id).cookie(token)).andExpect(status().isOk());
     }
 
     @Test

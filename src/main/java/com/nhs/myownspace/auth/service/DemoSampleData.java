@@ -38,17 +38,17 @@ class DemoSampleData {
                 "창밖이 유난히 조용해서 보니 눈이 오고 있었다.\n장갑도 없이 나가서 작은 눈사람을 만들었다.",
                 "책 반납", "고양이 밥 챙겨 준 것", "늦잠", "장갑 사기");
 
-        memory(user, "강릉 당일치기",
+        memory(user, "강릉 당일치기", "/samples/sea.svg",
                 "<h2>바다는 겨울에</h2><p>첫차를 타고 갔다. 바람이 세서 <strong>10분</strong>도 못 서 있었지만, 그래서 더 기억에 남는다.</p>"
                         + "<ul><li>순두부 아이스크림은 생각보다 짭짤했다</li><li>돌아오는 기차에서 모두 잠들었다</li></ul>");
-        memory(user, "고양이가 처음 온 날",
+        memory(user, "고양이가 처음 온 날", "/samples/cat.svg",
                 "<p>소파 밑에서 세 시간을 안 나오다가, 불을 끄니 슬그머니 나와 발치에 앉았다.</p>"
                         + "<blockquote><p>이름은 그날 밤에 정했다. 단추.</p></blockquote>");
 
-        book(user, "어린 왕자", "생텍쥐페리", "친구가 다시 읽어 보라고 해서",
+        book(user, "어린 왕자", "생텍쥐페리", "/samples/book-little-prince.svg", "친구가 다시 읽어 보라고 해서",
                 "사막에 불시착한 조종사가 작은 별에서 온 아이를 만난다.",
                 "어릴 때는 왕자가 안쓰러웠는데, 지금은 조종사 쪽에 마음이 갔다. 바쁘다는 말로 미뤄 둔 것들이 생각났다.");
-        book(user, "데미안", "헤르만 헤세", "제목은 많이 들었는데 읽은 적이 없어서",
+        book(user, "데미안", "헤르만 헤세", "/samples/book-demian.svg", "제목은 많이 들었는데 읽은 적이 없어서",
                 "싱클레어가 데미안을 만나 자기만의 길을 찾아간다.",
                 "정답을 알려 주는 사람보다 질문을 던져 주는 사람이 오래 남는다는 것을 느꼈다.");
 
@@ -65,12 +65,15 @@ class DemoSampleData {
                 .todaySelfReflection(reflection).tomorrowWork(tomorrow).build());
     }
 
-    private void memory(User user, String title, String html) {
-        em.persist(MyMemory.builder().user(user).title(title).contentHtml(html).imagePathsJson("[]").build());
+    /** image: 사이트에 있는 예시 그림 (SampleImages) */
+    private void memory(User user, String title, String image, String html) {
+        em.persist(MyMemory.builder().user(user).title(title)
+                .contentHtml("<p><img src=\"" + image + "\" alt=\"" + title + "\"></p>" + html)
+                .imagePathsJson("[\"" + image + "\"]").build());
     }
 
-    private void book(User user, String name, String author, String motive, String plot, String realization) {
-        em.persist(BookReport.builder().user(user).bookName(name).author(author)
+    private void book(User user, String name, String author, String image, String motive, String plot, String realization) {
+        em.persist(BookReport.builder().user(user).bookName(name).author(author).imagePath(image)
                 .motive(motive).plot(plot).realization(realization).build());
     }
 

@@ -41,6 +41,7 @@ public class UploadManagerService {
     private final ApplicationEventPublisher events;
     private final MemberGuard memberGuard;
     private final TransactionTemplate tx;
+    private final Object demoUploadLock = new Object();
 
     public record UploadResult(String path, String url) {}
 
@@ -49,7 +50,8 @@ public class UploadManagerService {
 
     // 임시 업로드
     public UploadResult uploadTemp(Long userId, MultipartFile file, ImageType type, UploadFolder folder) {
-        tx.executeWithoutResult(status -> memberGuard.requireCanUpload(userId));
+        long size = file.getSize();
+        boolean demo = Boolean.TRUE.equals(tx.execute(status -> memberGuard.requireCanUpload(userId, size).isDemo()));
         String path = storageService.uploadPrivate(folder, file, type);
 
         User userRef = User.builder()
@@ -63,10 +65,19 @@ public class UploadManagerService {
                 .build();
 
         try {
-            tx.executeWithoutResult(status -> {
-                memberGuard.requireMember(userId); // 올리는 동안 탈퇴했을 수 있다
+            // 올리는 동안 탈퇴했거나 사진 수가 찼을 수 있어 다시 확인한다
+            Runnable save = () -> tx.executeWithoutResult(status -> {
+                memberGuard.requireCanUpload(userId, size);
                 uploadedFileRepository.save(meta);
             });
+            if (demo) {
+                // 동시에 올려도 "세고 저장하기"가 겹치지 않게 줄을 세운다. 서버가 한 대라 메모리 잠금으로 충분하다
+                synchronized (demoUploadLock) {
+                    save.run();
+                }
+            } else {
+                save.run();
+            }
         } catch (RuntimeException e) {
             deleteQuietly(path); // 기록 없는 파일은 정리 작업도 찾지 못한다
             throw e;
