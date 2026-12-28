@@ -51,7 +51,8 @@ public class DiaryService {
     /** 일기 생성 */
     @Transactional
     public DiaryResponseDto create(Long userId, DiaryRequestDto req) {
-        memberGuard.requireMember(userId);
+        memberGuard.requireCanCreate(userId, Diary.class, req.getContent(), req.getTodayImportantWork(),
+                req.getTodayKindWork(), req.getTodaySelfReflection(), req.getTomorrowWork());
         Diary saved = diaryRepository.save(DiaryMapper.createEntity(req, userId));
         return DiaryMapper.responseDto(saved);
     }
@@ -59,6 +60,8 @@ public class DiaryService {
     /** 일기 수정 */
     @Transactional
     public DiaryResponseDto update(Long userId, Long id, DiaryRequestDto req) {
+        memberGuard.requireCanUpdate(userId, req.getContent(), req.getTodayImportantWork(),
+                req.getTodayKindWork(), req.getTodaySelfReflection(), req.getTomorrowWork());
         Diary diary = findMine(userId, id);
         DiaryMapper.updateEntity(diary, req);
         return DiaryMapper.responseDto(diary);

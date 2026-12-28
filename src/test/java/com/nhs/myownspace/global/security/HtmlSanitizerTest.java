@@ -21,6 +21,16 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    void 사이트에_있는_예시_그림만_상대_주소를_허용한다() {
+        assertThat(sanitizer.sanitize("<img src=\"/samples/sea.svg\">")).contains("src=\"/samples/sea.svg\"");
+
+        for (String src : new String[]{"/api/auth/logout", "/samples/../api/x.svg", "//evil.example/samples/a.svg", "/samples/a.svg?x=1"}) {
+            assertThat(sanitizer.sanitize("<img src=\"" + src + "\">")).as(src).doesNotContain("src");
+        }
+        assertThat(sanitizer.sanitize("<a href=\"/samples/sea.svg\">a</a>")).doesNotContain("href");
+    }
+
+    @Test
     void javascript_링크와_data_이미지를_제거한다() {
         String out = sanitizer.sanitize("<a href=\"javascript:alert(2)\">link</a><img src=\"data:image/svg+xml;base64,PHN2Zz4=\">");
 

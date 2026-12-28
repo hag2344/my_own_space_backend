@@ -4,6 +4,7 @@ import com.nhs.myownspace.auth.dto.AuthResult;
 import com.nhs.myownspace.auth.dto.LoginUser;
 import com.nhs.myownspace.auth.dto.WithdrawalRequestDto;
 import com.nhs.myownspace.auth.service.AuthService;
+import com.nhs.myownspace.auth.service.DemoAccountService;
 import com.nhs.myownspace.auth.service.JwtService;
 import com.nhs.myownspace.auth.service.RefreshTokenService;
 import com.nhs.myownspace.auth.service.WithdrawalService;
@@ -37,7 +38,12 @@ public class AuthController {
     /** 탈퇴 화면에서 시작한 state 의 머리말. 일반 로그인용 state 로는 탈퇴할 수 없다 */
     private static final String WITHDRAW_STATE_PREFIX = "withdraw.";
 
+    /** 테스트 계정을 이어 쓰기 위한 값. 로그아웃해도 남는다 */
+    private static final String DEMO_COOKIE = "demo_key";
+    private static final String DEMO_COOKIE_PATH = "/api/auth/demo";
+
     private final AuthService authService;
+    private final DemoAccountService demoAccountService;
     private final WithdrawalService withdrawalService;
 
     /**
@@ -62,6 +68,17 @@ public class AuthController {
 
         return withTokenCookies(result.getAccessToken(), result.getRefreshToken())
                 .header(HttpHeaders.SET_COOKIE, cookie(STATE_COOKIE, "", STATE_COOKIE_PATH, Duration.ZERO).toString())
+                .body(ApiResponse.ok(null, "login success"));
+    }
+
+    /** 테스트 계정으로 로그인. 쓰던 계정이 있으면 이어서, 없으면 새로 만든다 */
+    @PostMapping("/demo")
+    public ResponseEntity<?> demoLogin(@CookieValue(value = DEMO_COOKIE, required = false) String key) {
+        DemoAccountService.DemoLogin login = demoAccountService.login(key);
+
+        return withTokenCookies(login.tokens().accessToken(), login.tokens().refreshToken())
+                .header(HttpHeaders.SET_COOKIE,
+                        cookie(DEMO_COOKIE, login.key(), DEMO_COOKIE_PATH, login.remaining()).toString())
                 .body(ApiResponse.ok(null, "login success"));
     }
 

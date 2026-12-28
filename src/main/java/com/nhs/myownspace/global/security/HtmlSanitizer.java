@@ -1,7 +1,10 @@
 package com.nhs.myownspace.global.security;
 
+import com.nhs.myownspace.global.storage.media.SampleImages;
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.jsoup.safety.Safelist;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +16,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class HtmlSanitizer {
 
-    private static final Safelist SAFELIST = Safelist.relaxed()
+    private static final Safelist SAFELIST = new EditorSafelist()
             .addTags("del", "s", "hr")
             // 체크리스트, 코드 블록 언어 표시 등 Toast UI 가 쓰는 속성
             .addAttributes("li", "class", "data-task", "data-task-checked")
@@ -23,6 +26,19 @@ public class HtmlSanitizer {
             .addAttributes("td", "align")
             .removeProtocols("a", "href", "ftp")
             .addEnforcedAttribute("a", "rel", "noopener noreferrer nofollow");
+
+    /** 상대 주소는 모두 지우되, 사이트에 있는 예시 그림(/samples/이름.svg)만 허용한다 */
+    private static final class EditorSafelist extends Safelist {
+        EditorSafelist() {
+            super(Safelist.relaxed());
+        }
+
+        @Override
+        public boolean isSafeAttribute(String tagName, Element el, Attribute attr) {
+            return (tagName.equals("img") && attr.getKey().equals("src") && SampleImages.isSample(attr.getValue()))
+                    || super.isSafeAttribute(tagName, el, attr);
+        }
+    }
 
     private static final Document.OutputSettings OUTPUT = new Document.OutputSettings().prettyPrint(false);
 

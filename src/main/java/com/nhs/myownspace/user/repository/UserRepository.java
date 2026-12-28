@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Long> {
@@ -16,4 +18,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select u from User u where u.id = :id")
     Optional<User> findAndShareLockById(@Param("id") Long id);
+
+    // ===== 테스트 계정 =====
+
+    Optional<User> findByDemoKeyHash(String demoKeyHash);
+
+    long countByDemoExpiresAtIsNotNull();
+
+    /** 먼저 만든 것부터 */
+    @Query("select u.id from User u where u.demoExpiresAt <= :time order by u.demoExpiresAt, u.id")
+    List<Long> findDemoIdsExpiringBefore(@Param("time") Instant time);
 }

@@ -80,7 +80,7 @@ public class MyMemoryService {
     /** 내 추억 생성 */
     public MyMemoryResponseDto create(Long userId, MyMemoryRequestDto req) {
         MyMemory saved = tx.execute(status -> {
-            memberGuard.requireMember(userId);
+            memberGuard.requireCanCreate(userId, MyMemory.class, req.getContentHtml());
             cleanRequest(userId, req, List.of());
             MyMemory created = myMemoryRepository.save(MyMemoryMapper.createEntity(req, userId));
 
@@ -95,7 +95,7 @@ public class MyMemoryService {
     /** 내 추억 수정 */
     public MyMemoryResponseDto update(Long userId, Long id, MyMemoryRequestDto req) {
         MyMemory updated = tx.execute(status -> {
-            memberGuard.requireMember(userId); // 이미지 기록도 함께 바뀐다
+            memberGuard.requireCanUpdate(userId, req.getContentHtml());
             MyMemory myMemory = findMine(userId, id);
             List<String> oldPaths = MyMemoryMapper.fromJson(myMemory.getImagePathsJson());
             cleanRequest(userId, req, oldPaths);

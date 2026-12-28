@@ -66,7 +66,8 @@ public class BookReportService {
     /** 독서 기록 생성 */
     public BookReportResponseDto create(Long userId, BookReportRequestDto req) {
         BookReport saved = tx.execute(status -> {
-            memberGuard.requireMember(userId);
+            memberGuard.requireCanCreate(userId, BookReport.class,
+                    req.getMotive(), req.getPlot(), req.getRealization(), req.getImagePath());
             requireOwnedCover(userId, req.getImagePath(), null);
             BookReport created = bookReportRepository.save(BookReportMapper.createEntity(req, userId));
             uploadManagerService.markUsed(userId, REF_TYPE, created.getId(), req.getImagePath());
@@ -79,7 +80,7 @@ public class BookReportService {
     /** 독서 기록 수정 */
     public BookReportResponseDto update(Long userId, Long id, BookReportRequestDto req) {
         BookReport updated = tx.execute(status -> {
-            memberGuard.requireMember(userId); // 표지 기록도 함께 바뀐다
+            memberGuard.requireCanUpdate(userId, req.getMotive(), req.getPlot(), req.getRealization(), req.getImagePath());
             BookReport bookReport = findMine(userId, id);
             String oldPath = bookReport.getImagePath();
             requireOwnedCover(userId, req.getImagePath(), oldPath);

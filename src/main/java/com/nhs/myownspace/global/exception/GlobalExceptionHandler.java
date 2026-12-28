@@ -104,6 +104,14 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.PAYLOAD_TOO_LARGE, "파일이 너무 큽니다.");
     }
 
+    // ===== 503: 지금은 여유가 없음 =====
+
+    @ExceptionHandler(ServiceBusyException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBusy(ServiceBusyException e) {
+        log.warn("처리할 여유 없음: {}", e.getMessage());
+        return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
     // ===== 502 / 504: 외부 서비스 =====
 
     @ExceptionHandler(ExternalServiceException.class)
