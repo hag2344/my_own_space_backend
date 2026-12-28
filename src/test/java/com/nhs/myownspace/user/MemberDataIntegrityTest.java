@@ -26,8 +26,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -81,7 +81,6 @@ class MemberDataIntegrityTest {
     @Test
     void 탈퇴한_회원의_남은_토큰으로는_아무것도_저장할_수_없다() throws Exception {
         Cookie token = auth.accessCookie(me);
-        when(storage.uploadPrivate(any(), any(), any())).thenReturn("mymemory/late.png");
         accountDeleter.delete(me.getId());
 
         Map<String, String> writes = Map.of(
@@ -100,7 +99,7 @@ class MemberDataIntegrityTest {
                 .andExpect(status().isUnauthorized());
 
         assertThat(TABLES).allSatisfy(t -> assertThat(rows(t, me.getId())).as(t).isZero());
-        verify(storage).delete(List.of("mymemory/late.png")); // 이미 올라간 파일도 남기지 않는다
+        verify(storage, never()).uploadPrivate(any(), any(), any());
     }
 
     @Test

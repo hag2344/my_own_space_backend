@@ -51,7 +51,7 @@ public class ScheduleService {
     /** 일정 생성 */
     @Transactional
     public ScheduleResponseDto create(Long userId, ScheduleRequestDto req) {
-        memberGuard.requireMember(userId);
+        memberGuard.requireCanCreate(userId, Schedule.class, req.getDescription());
         Schedule schedule = ScheduleMapper.createEntity(req, userId);
         requireValidPeriod(schedule);
         return ScheduleMapper.responseDto(scheduleRepository.save(schedule));
@@ -60,6 +60,7 @@ public class ScheduleService {
     /** 일정 수정 */
     @Transactional
     public ScheduleResponseDto update(Long userId, Long id, ScheduleRequestDto req) {
+        memberGuard.requireCanUpdate(userId, req.getDescription());
         Schedule schedule = findMine(userId, id);
         ScheduleMapper.updateEntity(schedule, req);
         requireValidPeriod(schedule); // 예외가 나면 롤백되어 변경이 저장되지 않는다

@@ -49,6 +49,7 @@ public class UploadManagerService {
 
     // 임시 업로드
     public UploadResult uploadTemp(Long userId, MultipartFile file, ImageType type, UploadFolder folder) {
+        tx.executeWithoutResult(status -> memberGuard.requireCanUpload(userId));
         String path = storageService.uploadPrivate(folder, file, type);
 
         User userRef = User.builder()
@@ -63,7 +64,7 @@ public class UploadManagerService {
 
         try {
             tx.executeWithoutResult(status -> {
-                memberGuard.requireMember(userId);
+                memberGuard.requireMember(userId); // 올리는 동안 탈퇴했을 수 있다
                 uploadedFileRepository.save(meta);
             });
         } catch (RuntimeException e) {

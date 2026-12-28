@@ -12,6 +12,7 @@ public class UserMapper {
         return UserResponseDto.builder()
                 .nickname(user.getNickname())
                 .profileImage(user.getProfileImage())
+                .demoExpiresAt(user.getDemoExpiresAt())
                 .build();
     }
 }
