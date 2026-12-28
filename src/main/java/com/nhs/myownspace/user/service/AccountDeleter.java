@@ -21,7 +21,7 @@ import java.util.List;
 public class AccountDeleter {
 
     /** user 를 참조하는 엔티티. 새로 추가하면 여기에도 넣는다 (빠뜨리면 AccountDeletionIT 가 실패) */
-    private static final List<Class<?>> OWNED = List.of(
+    static final List<Class<?>> OWNED = List.of(
             Schedule.class, Diary.class, MyMemory.class, BookReport.class, RefreshToken.class, UserOauth.class);
 
     private final EntityManager em;
@@ -29,8 +29,7 @@ public class AccountDeleter {
 
     @Transactional
     public void delete(Long userId) {
-        // 다른 탭에서 저장 중인 글이 끼어들지 못하게 회원 행을 먼저 잠근다.
-        // JPA 의 PESSIMISTIC_WRITE 는 PostgreSQL 에서 외래 키 검사를 막지 않아 직접 for update 를 쓴다
+        // 다른 탭에서 저장 중인 글이 끼어들지 못하게 회원 행을 먼저 잠근다 (저장하는 쪽은 MemberGuard).
         em.createNativeQuery("select id from user_info where id = :id for update")
                 .setParameter("id", userId)
                 .getResultList();

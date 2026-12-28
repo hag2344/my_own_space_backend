@@ -9,11 +9,13 @@ import com.nhs.myownspace.global.storage.repository.UploadedFileRefRepository;
 import com.nhs.myownspace.global.storage.repository.UploadedFileRepository;
 import com.nhs.myownspace.global.storage.util.ImageType;
 import com.nhs.myownspace.user.entity.User;
+import com.nhs.myownspace.user.service.MemberGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
@@ -37,6 +39,8 @@ public class UploadManagerService {
     private final UploadedFileRepository uploadedFileRepository;
     private final UploadedFileRefRepository uploadedFileRefRepository;
     private final ApplicationEventPublisher events;
+    private final MemberGuard memberGuard;
+    private final TransactionTemplate tx;
 
     public record UploadResult(String path, String url) {}
 
@@ -58,7 +62,10 @@ public class UploadManagerService {
                 .build();
 
         try {
-            uploadedFileRepository.save(meta);
+            tx.executeWithoutResult(status -> {
+                memberGuard.requireMember(userId);
+                uploadedFileRepository.save(meta);
+            });
         } catch (RuntimeException e) {
             deleteQuietly(path); // 기록 없는 파일은 정리 작업도 찾지 못한다
             throw e;
@@ -179,7 +186,11 @@ public class UploadManagerService {
     private void purge(List<UploadedFile> files) {
         if (files.isEmpty()) return;
         storageService.delete(files.stream().map(UploadedFile::getPath).toList());
-        uploadedFileRepository.deleteAllByIdInBatch(files.stream().map(UploadedFile::getId).toList());
+        List<Long> fileIds = ids(files);
+        tx.executeWithoutResult(status -> {
+            uploadedFileRefRepository.deleteAllByFileIds(fileIds);
+            uploadedFileRepository.deleteAllByIdInBatch(fileIds);
+        });
     }
 
     /** 미사용으로 표시하고, 실제 삭제는 커밋된 뒤에 한다 (롤백되면 아무것도 지우지 않음) */

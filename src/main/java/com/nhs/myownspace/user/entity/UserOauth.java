@@ -25,7 +25,7 @@ public class UserOauth {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name="user_id", nullable = false)
+    @JoinColumn(name="user_id", nullable = false, foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
     private User user;
 
     // 소셜 로그인 서비스 제공자 (KAKAO, GOOGLE, NAVER 등)

@@ -62,6 +62,9 @@ class FlywayBaselineExistingDbIT extends IntegrationTestSupport {
         Integer users = jdbc.queryForObject("select count(*) from " + SCHEMA + ".user_info", Integer.class);
         assertThat(users).isEqualTo(1);
 
+        assertThat(jdbc.queryForObject("select count(*) from pg_constraint where contype = 'f' and connamespace = ?::regnamespace",
+                Integer.class, SCHEMA)).isZero();
+
         Boolean historyRls = jdbc.queryForObject("""
                 select c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = ? and c.relname = 'flyway_schema_history'

@@ -25,7 +25,7 @@ public class UploadedFile {
 
     /** 탈퇴한 회원의 파일은 실제로 지워질 때까지 주인 없이(null) 남는다 */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id")
+    @JoinColumn(name = "user_id", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
     private User user;
 
     @Column(nullable = false)
